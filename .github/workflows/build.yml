@@ -1,0 +1,68 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  NVIM_VERSION: v0.11.6
+  LILYPOND_VERSION: 2.24.4
+  QT_QPA_PLATFORM: offscreen
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: System packages (LilyPond, Vim, Qt's libraries)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lilypond vim libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Neovim
+        run: |
+          curl -sSL https://github.com/neovim/neovim/releases/download/$NVIM_VERSION/nvim-linux-x86_64.tar.gz | tar xz -C $RUNNER_TEMP
+          echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> $GITHUB_PATH
+      - name: Install
+        run: pip install -e '.[test]'
+      - name: Versions
+        run: |
+          nvim --version | head -1
+          vim --version | head -1
+          lilypond --version | head -1
+      - name: Tests
+        run: python -m pytest -v tests
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Neovim
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile nvim.zip
+          Expand-Archive nvim.zip -DestinationPath $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\nvim-win64\bin"
+      - name: LilyPond
+        shell: pwsh
+        run: |
+          $v = $env:LILYPOND_VERSION
+          Invoke-WebRequest "https://gitlab.com/lilypond/lilypond/-/releases/v$v/downloads/lilypond-$v-mingw-x86_64.zip" -OutFile lilypond.zip
+          Expand-Archive lilypond.zip -DestinationPath $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\lilypond-$v\bin"
+      - name: Install
+        run: pip install -e .[test]
+      - name: Versions
+        run: |
+          nvim --version
+          lilypond --version
+      - name: Tests
+        run: python -m pytest -v tests

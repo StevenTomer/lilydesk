@@ -14,7 +14,12 @@ def main():
     ap.add_argument("--editor", choices=["nvim", "vim", "qt"], default="nvim",
                     help="nvim: embedded Neovim with your vimrc (default); vim: your own Vim 9 "
                          "in a terminal; qt: a Frescobaldi-style editor")
+    ap.add_argument("--install-desktop", action="store_true",
+                    help="add lilydesk to the desktop's application menu (Linux) and exit")
     opts = ap.parse_args()
+    if opts.install_desktop:
+        install_desktop(opts.editor)
+        return
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("lilydesk")
@@ -37,6 +42,23 @@ def main():
     win = MainWindow(backend, render)
     win.show()
     sys.exit(app.exec())
+
+
+def install_desktop(editor: str) -> None:
+    """Write ~/.local/share/applications/lilydesk.desktop (freedesktop menus)."""
+    import shlex
+    folder = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
+                          "applications")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "lilydesk.desktop")
+    cmd = " ".join(shlex.quote(a) for a in (sys.executable, "-m", "lilydesk", "--editor", editor))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=lilydesk\n"
+                "Comment=LilyPond in your own Vim, beside the score\n"
+                f"Exec={cmd} %F\nIcon=accessories-text-editor\nTerminal=false\n"
+                "Categories=AudioVideo;Audio;Music;Development;\n"
+                "MimeType=text/x-lilypond;\n")
+    print(f"Wrote {path}")
 
 
 if __name__ == "__main__":

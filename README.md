@@ -94,11 +94,21 @@ strip above the score, then the whole score replaces it. `:Lily preview
 auto|always|off` changes this. The preview reprints the key signature where
 it starts, which LilyPond's own `showLastLength` doesn't.
 
-## Run from source (Linux)
+## Install on Linux
 
-    sudo apt install neovim lilypond python3-venv
+    sudo apt install neovim lilypond pipx      # Debian/Ubuntu; use your distro's packages elsewhere
+    pipx install git+https://github.com/StevenTomer/lilydesk
+    lilydesk --install-desktop                 # optional: adds it to the application menu
+    lilydesk score.ly
+
+`--editor vim` uses your own Vim 9 instead of Neovim (needs `vim`), and
+`--editor qt` a Frescobaldi-style editor. Update with `pipx upgrade lilydesk`.
+
+To work on it from a clone:
+
     python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
     ./lilydesk.sh examples/minuet.ly
+    .venv/bin/python -m pytest tests
 
 `:Lily engrave`, `:Lily auto [on|off]`, `:Lily sync [on|off]` and `:Lily log`
 control the app from Vim, so they can go in mappings and macros. The app takes
