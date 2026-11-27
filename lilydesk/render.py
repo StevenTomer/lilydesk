@@ -35,6 +35,7 @@ class RenderResult:
     log: str
     seconds: float
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    window: tuple | None = None   # (start, end) whole notes for a preview
 
 
 def find_lilypond() -> str:
@@ -83,7 +84,9 @@ class RenderService(QObject):
             p.waitForFinished(2000)
             p.deleteLater()
 
-    def render(self, text: str, tick: int, source_path: str = "") -> None:
+    def render(self, text: str, tick: int, source_path: str = "", window=None) -> None:
+        """Engrave the text; with window=(start, end) in whole notes, only
+        that stretch of the music (a fast preview, no MIDI)."""
         self.cancel()
         self._serial += 1
         job_dir = os.path.join(self.workdir, f"job{self._serial}")
@@ -96,16 +99,29 @@ class RenderService(QObject):
         smap = out + ".scoremap.json"
         src_dir = os.path.dirname(os.path.abspath(source_path)) if source_path else job_dir
 
+        # One settings file including the others: LilyPond 2.24 keeps only the
+        # last -dinclude-settings option.
+        settings = os.path.join(job_dir, "lilydesk-settings.ly")
+        parts = ["scoremap.ly"] + (["window.ly"] if window else [])
+        with open(settings, "w", encoding="utf-8") as f:
+            for name in parts:
+                path = os.path.join(LYFILES, name).replace("\\", "/")
+                f.write(f'\\include "{path}"\n')
+
         env = QProcessEnvironment.systemEnvironment()
         env.insert("LILYENGINE_SCOREMAP", smap)
+        if window:
+            env.insert("LILYENGINE_WINDOW", f"{window[0]} {window[1]}")
+        else:
+            env.remove("LILYENGINE_WINDOW")
         p = QProcess(self)
         p.setProcessEnvironment(env)
         p.setWorkingDirectory(src_dir)
         p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         args = ["-dpoint-and-click", "-ddelete-intermediate-files",
-                f"-dinclude-settings={os.path.join(LYFILES, 'scoremap.ly')}",
+                f"-dinclude-settings={settings}",
                 "-I", src_dir, "-o", out, ly]
-        self._job = (tick, text, ly, out, smap, source_path, time.monotonic())
+        self._job = (tick, text, ly, out, smap, source_path, time.monotonic(), window)
         p.finished.connect(lambda code, _st, p=p: self._done(p, code))
         self.proc = p
         self.started.emit()
@@ -117,7 +133,7 @@ class RenderService(QObject):
         self.proc = None
         log = bytes(p.readAll()).decode("utf-8", errors="replace")
         p.deleteLater()
-        tick, text, ly, out, smap, source_path, t0 = self._job
+        tick, text, ly, out, smap, source_path, t0, window = self._job
         pdf = out + ".pdf"
         folder = os.path.dirname(out)
         midi = sorted(os.path.join(folder, f) for f in os.listdir(folder)
@@ -127,7 +143,7 @@ class RenderService(QObject):
             pdf=pdf if os.path.exists(pdf) else None,
             scoremap=smap if os.path.exists(smap) else None,
             midi=midi, log=log, seconds=time.monotonic() - t0,
-            diagnostics=self.parse_log(log, ly))
+            diagnostics=self.parse_log(log, ly), window=window)
         self.finished.emit(res)
 
     @staticmethod

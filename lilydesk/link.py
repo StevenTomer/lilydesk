@@ -68,3 +68,15 @@ class ScoreLink:
     def grobs_in(self, mirror: DocumentMirror, a: tuple[int, int], b: tuple[int, int]) -> list[Grob]:
         lo, hi = mirror.offset(*a), mirror.offset(*b)
         return [g for g, off, n in self._live(mirror) if off <= hi and off + n > lo]
+
+    def moment_near(self, mirror: DocumentMirror, line: int, col: int):
+        """The musical moment of the item at (or last before) the cursor."""
+        cur = mirror.offset(line, col)
+        best = None
+        for g, off, _n in self._live(mirror):
+            if g.moment is not None and off <= cur and (best is None or off > best[0]):
+                best = (off, g.moment)
+        if best is None:
+            firsts = [g.moment for g, _o, _n in self._live(mirror) if g.moment is not None]
+            return min(firsts) if firsts else None
+        return best[1]

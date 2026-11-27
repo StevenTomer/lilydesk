@@ -6,14 +6,18 @@ import os
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
-                             QSplitter, QToolBar)
+                             QSplitter, QToolBar, QVBoxLayout, QWidget)
+
+# An edit first engraves only the bars around it when a whole engraving took
+# longer than this (AndroLily's fast preview).
+PREVIEW_THRESHOLD_S = 1.5
 
 from .edit.contextbar import ContextBar
 from .edit.ops import EditError, EditOps
 from .editor.backend import EditorBackend
 from .link import ScoreLink
 from .render import RenderResult, RenderService
-from .score.scoremap import ScoreMap
+from .score.scoremap import ScoreMap, window_around
 from .score.scorepane import ScorePane
 
 
@@ -26,11 +30,31 @@ class MainWindow(QMainWindow):
         self.links: dict[int, ScoreLink] = {}      # buffer -> link of its last render
         self.results: dict[int, RenderResult] = {}
         self._rendering_buf = 0
+        self.preview_render = RenderService(render.lilypond, self)
+        self.preview_link: ScoreLink | None = None
+        self._pending_full = None
+        self.last_full: dict[int, float] = {}     # buffer -> seconds of its last whole engraving
+        self.preview_mode = "auto"                 # auto | always | off
 
         self.score = ScorePane()
+        self.preview = ScorePane()
+        self.preview_box = QWidget()
+        lay = QVBoxLayout(self.preview_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.preview_label = QLabel(" Preview: the bars around the edit — whole score in progress…")
+        self.preview_label.setStyleSheet("background: #e08000; color: white; padding: 2px;")
+        lay.addWidget(self.preview_label)
+        lay.addWidget(self.preview)
+        self.preview_box.hide()
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self.preview_box)
+        right.addWidget(self.score)
+        right.setStretchFactor(0, 1)
+        right.setStretchFactor(1, 2)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(backend.widget())
-        split.addWidget(self.score)
+        split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
         self.setCentralWidget(split)
@@ -74,8 +98,11 @@ class MainWindow(QMainWindow):
         self.addToolBarBreak()
         self.addToolBar(self.ctxbar)
         self.ctxbar.command.connect(self.run_op)
-        self.score.entryCommand.connect(self.run_op)
-        self.score.leave.connect(self.backend.focus)
+        for pane in (self.score, self.preview):
+            pane.entryCommand.connect(self.run_op)
+            pane.leave.connect(self.backend.focus)
+            pane.grobClicked.connect(lambda g, mods, p=pane: self._on_grob_clicked(g, mods, p))
+            pane.noteDragged.connect(lambda g, steps, p=pane: self._on_note_dragged(g, steps, p))
         backend.register_command("entry", lambda _a: self.score.setFocus())
         self.ctx_timer = QTimer(self, singleShot=True, interval=120)
         self.ctx_timer.timeout.connect(self._update_context)
@@ -91,12 +118,14 @@ class MainWindow(QMainWindow):
         backend.register_command("auto", self._cmd_toggle(self.act_auto))
         backend.register_command("sync", self._cmd_toggle(self.act_sync))
         backend.register_command("log", lambda _a: self.log_dock.setVisible(not self.log_dock.isVisible()))
+        backend.register_command("preview", self._cmd_preview)
         if hasattr(backend, "signals"):
             backend.signals.buffer_changed.connect(self._on_buffer)
             backend.signals.exited.connect(self._editor_exited)
-        render.started.connect(lambda: self.status.setText("Engraving…"))
+        render.started.connect(lambda: self.status.setText(
+            "Engraving the whole score…" if self.preview_box.isVisible() else "Engraving…"))
         render.finished.connect(self._on_rendered)
-        self.score.grobClicked.connect(self._on_grob_clicked)
+        self.preview_render.finished.connect(self._on_preview)
         self.resize(1500, 950)
         QTimer.singleShot(0, self._initial)
 
@@ -133,15 +162,53 @@ class MainWindow(QMainWindow):
             self.render_now()
 
     # -- engraving --------------------------------------------------------------
-    def render_now(self):
+    def _cmd_preview(self, args):
+        if not args or args[0] not in ("auto", "always", "off"):
+            raise ValueError(f"preview is {self.preview_mode}; :Lily preview auto|always|off")
+        self.preview_mode = args[0]
+
+    def render_now(self, preview: bool = True):
+        """Engrave the buffer. For a slow score, first only the bars around
+        the cursor (shown above the score), then the whole thing."""
         m = self.mirror
         if m is None:
             self.status.setText("Not a LilyPond buffer")
             return
         self.idle.stop()
-        self._rendering_buf = self.buf
+        buf = self.buf
         path = self.backend.path() if hasattr(self.backend, "path") else ""
-        self.render.render(m.text, m.tick, path)
+        self._pending_full = (m.text, m.tick, path, buf)
+        link = self.links.get(buf)
+        slow = self.last_full.get(buf, 0.0) > PREVIEW_THRESHOLD_S
+        if preview and link and (self.preview_mode == "always" or
+                                 (self.preview_mode == "auto" and slow)):
+            moment = link.moment_near(m, *self.backend.cursor())
+            if moment is not None:
+                self.render.cancel()
+                self.preview_render.render(m.text, m.tick, path, window_around(link.map, moment))
+                self.status.setText("Engraving the bars around the edit…")
+                return
+        self.preview_render.cancel()
+        self._start_full()
+
+    def _start_full(self):
+        if self._pending_full is None:
+            return
+        text, tick, path, buf = self._pending_full
+        self._pending_full = None
+        self._rendering_buf = buf
+        self.render.render(text, tick, path)
+
+    def _on_preview(self, res: RenderResult):
+        pending = self._pending_full
+        if res.pdf and res.scoremap and pending and pending[3] == self.buf and res.tick == pending[1]:
+            smap = ScoreMap.read(res.scoremap)
+            self.preview_link = ScoreLink(res, smap)
+            self.preview.show_result(res.pdf, smap, crop=True)
+            self.preview_box.show()
+            self.status.setText(f"Preview in {res.seconds:.1f} s — engraving the whole score…")
+            self._on_cursor(*self.backend.cursor(), scroll=False)
+        self._start_full()
 
     def _idle_render(self):
         if self.act_auto.isChecked():
@@ -194,6 +261,10 @@ class MainWindow(QMainWindow):
         errors = [d for d in res.diagnostics if d.severity == "error"]
         if buf == self.buf:
             self.backend.show_diagnostics(res.diagnostics)
+        if res.ok:
+            self.last_full[buf] = res.seconds
+        self.preview_box.hide()
+        self.preview_link = None
         if res.pdf:
             smap = ScoreMap.read(res.scoremap) if res.scoremap else None
             self.results[buf] = res
@@ -214,26 +285,45 @@ class MainWindow(QMainWindow):
         self.ctx_timer.start()
         if not self.act_sync.isChecked():
             return
-        link, m = self.links.get(self.buf), self.mirror
-        if not link or not m:
+        m = self.mirror
+        if not m:
             return
-        self.score.show_cursor(link.grobs_at(m, line, col), scroll=scroll)
-        sel = self.backend.selection()
-        self.score.show_selection(link.grobs_in(m, *sel) if sel else [])
+        sel = self.backend.selection() if (self.links.get(self.buf) or self.preview_link) else None
+        for pane, link in ((self.score, self.links.get(self.buf)), (self.preview, self.preview_link)):
+            if link is None:
+                continue
+            pane.show_cursor(link.grobs_at(m, line, col), scroll=scroll)
+            pane.show_selection(link.grobs_in(m, *sel) if sel else [])
 
-    def _on_grob_clicked(self, grob, _mods):
-        link, m = self.links.get(self.buf), self.mirror
+    def _link_for(self, pane):
+        return self.preview_link if pane is self.preview else self.links.get(self.buf)
+
+    def _goto_grob(self, grob, pane) -> bool:
+        link, m = self._link_for(pane), self.mirror
         if not link or not m:
-            return
+            return False
         pos = link.text_position(grob, m)
         if pos is None:
             self.status.setText("That note's text was deleted since the last engraving")
-            return
+            return False
         self.backend.set_cursor(*pos)
-        self.score.show_cursor([grob], scroll=False)
+        return True
+
+    def _on_grob_clicked(self, grob, _mods, pane=None):
+        pane = pane or self.score
+        if not self._goto_grob(grob, pane):
+            return
+        pane.show_cursor([grob], scroll=False)
         self.ctx_timer.start()
-        if not self.act_entry.isChecked():
+        if self.act_entry.isChecked():
+            pane.setFocus()
+        else:
             self.backend.focus()
+
+    def _on_note_dragged(self, grob, steps, pane):
+        """A note head dragged up or down: that many scale steps (key-aware)."""
+        if self._goto_grob(grob, pane):
+            self.run_op(f"step {steps}")
 
     def _editor_exited(self, _code):
         self._editor_gone = True
@@ -248,4 +338,5 @@ class MainWindow(QMainWindow):
             self.backend.command("confirm qa")
             return
         self.render.cancel()
+        self.preview_render.cancel()
         super().closeEvent(ev)

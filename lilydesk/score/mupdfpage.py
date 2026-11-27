@@ -29,13 +29,21 @@ class _Doc:
 
 
 class MuPdfPage(page.AbstractRenderedPage):
-    def __init__(self, doc: _Doc, pageNumber: int, renderer=None):
+    def __init__(self, doc: _Doc, pageNumber: int, renderer=None, crop=None):
+        """crop: (x0, y0, x1, y1) in points to show only that part of the page."""
         super().__init__(renderer)
         self.document = doc
         self.pageNumber = pageNumber
         with doc as d:
             r = d[pageNumber].rect
-        self.setPageSize(QSizeF(r.width, r.height))
+        if crop:
+            x0, y0, x1, y1 = (max(0, crop[0]), max(0, crop[1]),
+                              min(r.width, crop[2]), min(r.height, crop[3]))
+            self.origin = (x0, y0)
+            self.setPageSize(QSizeF(x1 - x0, y1 - y0))
+        else:
+            self.origin = (0.0, 0.0)
+            self.setPageSize(QSizeF(r.width, r.height))
 
     def mutex(self):
         return self.document
@@ -48,15 +56,18 @@ class MuPdfPage(page.AbstractRenderedPage):
 
 
 class MuPdfDocument(document.SingleSourceDocument):
-    def __init__(self, source=None, renderer=None):
+    def __init__(self, source=None, renderer=None, crops: dict | None = None):
+        """crops: 1-based page number -> (x0, y0, x1, y1) points."""
         super().__init__(source, renderer or MuPdfRenderer())
+        self.crops = crops or {}
 
     def createPages(self):
         src = self.source()
         if not src:
             return ()
         doc = _Doc(src)
-        return [MuPdfPage(doc, n, self.renderer) for n in range(doc.doc.page_count)]
+        return [MuPdfPage(doc, n, self.renderer, self.crops.get(n + 1))
+                for n in range(doc.doc.page_count)]
 
 
 class MuPdfRenderer(render.AbstractRenderer):
@@ -72,7 +83,9 @@ class MuPdfRenderer(render.AbstractRenderer):
         size = page.pageSize()
         sx = key.width / size.width()
         sy = key.height / size.height()
-        clip = pymupdf.Rect(tile.x / sx, tile.y / sy, (tile.x + tile.w) / sx, (tile.y + tile.h) / sy)
+        ox, oy = page.origin
+        clip = pymupdf.Rect(ox + tile.x / sx, oy + tile.y / sy,
+                            ox + (tile.x + tile.w) / sx, oy + (tile.y + tile.h) / sy)
         with page.document as d:
             pix = d[page.pageNumber].get_pixmap(matrix=pymupdf.Matrix(sx, sy), clip=clip,
                                                 alpha=False, annots=False)

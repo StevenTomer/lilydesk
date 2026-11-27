@@ -50,6 +50,18 @@ duration (whole … 64th); `.` dot; `+`/`-` sharp/flat; `'`/`,` octave;
 rest; `~` tie; `(` `)` slur; `<` `>` hairpins. Turn off "Note entry in
 score" to have clicks put the focus back in Vim instead.
 
+Drag a note head up or down to move it by scale steps (key-aware): a ghost
+note with its new name follows the mouse, Esc cancels. It is `:Lily step n`
+on that note, so `u` undoes it.
+
+### Fast preview
+
+When engraving the whole file takes more than 1.5 s, an edit first engraves
+only the bars around it (from the bar before to two bars after), shown in a
+strip above the score, then the whole score replaces it. `:Lily preview
+auto|always|off` changes this. The preview reprints the key signature where
+it starts, which LilyPond's own `showLastLength` doesn't.
+
 ## Run from source (Linux)
 
     sudo apt install neovim lilypond python3-venv

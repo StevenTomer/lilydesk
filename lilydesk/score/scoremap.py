@@ -110,3 +110,92 @@ class ScoreMap:
                     os.path.normcase(os.path.abspath(g.file)) == want:
                 out.append(g)
         return out
+
+
+# -- staff geometry (a port of AndroLily's ScoreLookup) -------------------------
+
+OPEN_END = Fraction(1000000)
+
+
+def pitch_name(step: int, alter: float, octave: int) -> str:
+    """Absolute LilyPond name: step 0 = c, octave 0 = from middle C up."""
+    suffix = {2: "isis", 1: "is", -1: "es", -2: "eses"}.get(round(alter * 2), "")
+    letter = "cdefgab"[step]
+    name = {("e", "es"): "es", ("a", "es"): "as", ("e", "eses"): "eses",
+            ("a", "eses"): "asas"}.get((letter, suffix), letter + suffix)
+    return name + ("'" * (octave + 1) if octave >= 0 else "," * (-octave - 1))
+
+
+def _staff_space(st: Grob) -> float:
+    return st.raw.get("staffSpace") or 1.0
+
+
+def _top_line(st: Grob) -> float:
+    lp = st.raw.get("linePositions")
+    return max(lp) if lp else 4.0
+
+
+def half_space(smap: ScoreMap, st: Grob) -> float:
+    """Half a staff space (one line or space) in points."""
+    return _staff_space(st) * smap.k / 2
+
+
+def staff_of(smap: ScoreMap, h: Grob) -> Grob | None:
+    """The staff a note head is drawn on: the one that puts its staff position
+    where it is (not simply the nearest; ledger lines can be closer to the
+    other staff)."""
+    x0, y0, x1, y1 = smap.page_rect(h)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    best, best_d = None, None
+    for st in smap.by_page.get((h.book, h.page), ()):
+        if st.type != "StaffSymbol":
+            continue
+        sx0, sy0, sx1, sy1 = smap.page_rect(st)
+        if not (sx0 <= cx <= sx1):
+            continue
+        if h.staff_position is None:
+            d = sy0 - cy if cy < sy0 else cy - sy1 if cy > sy1 else 0.0
+        else:
+            d = abs(sy0 + (_top_line(st) - h.staff_position) * half_space(smap, st) - cy)
+        if best_d is None or d < best_d:
+            best, best_d = st, d
+    return best
+
+
+def key_at(smap: ScoreMap, st: Grob, x: float) -> dict[int, float]:
+    """step -> alteration (whole tones) of the key signature in effect at x."""
+    _sx0, sy0, _sx1, sy1 = smap.page_rect(st)
+    best, best_x = None, None
+    for g in smap.by_page.get((st.book, st.page), ()):
+        if g.type != "KeySignature" or g.raw.get("keyAlterations") is None:
+            continue
+        kx0, ky0, _kx1, ky1 = smap.page_rect(g)
+        if kx0 <= x and sy0 - 1 <= (ky0 + ky1) / 2 <= sy1 + 1 and (best_x is None or kx0 > best_x):
+            best, best_x = g, kx0
+    if best is None:
+        return {}
+    return {a["step"]: float(Fraction(a["alteration"])) for a in best.raw["keyAlterations"]}
+
+
+def name_after_steps(smap: ScoreMap, g: Grob, steps: int) -> str | None:
+    """The note `steps` scale steps above head g, spelled for the key there."""
+    p = g.raw.get("pitch")
+    if not p:
+        return None
+    diatonic = p["octave"] * 7 + p["notename"] + steps
+    step, octave = diatonic % 7, diatonic // 7
+    st = staff_of(smap, g)
+    alter = key_at(smap, st, smap.page_rect(g)[0]).get(step, 0.0) if st else 0.0
+    return pitch_name(step, alter, octave)
+
+
+def window_around(smap: ScoreMap, moment: Fraction, before: int = 1,
+                  after: int = 2) -> tuple[Fraction, Fraction]:
+    """From `before` bars before the bar holding `moment` to `after` bars after
+    it, on the bar lines LilyPond printed; open-ended past the last one."""
+    bars = sorted({Fraction(0)} | {g.moment for g in smap.grobs
+                                   if g.type == "BarLine" and g.moment is not None})
+    i = max([k for k, b in enumerate(bars) if b <= moment] or [0])
+    start = bars[max(0, i - before)]
+    end = bars[i + 1 + after] if i + 1 + after < len(bars) else OPEN_END
+    return start, end

@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QPainter, QPen
 
 import qpageview
 from qpageview import highlight
 
 from .mupdfpage import MuPdfDocument
-from .scoremap import Grob, ScoreMap
+from .scoremap import Grob, ScoreMap, half_space, name_after_steps, staff_of
 
 
 class _CursorHighlighter(highlight.Highlighter):
@@ -66,6 +66,7 @@ class ScorePane(qpageview.View):
     grobClicked = pyqtSignal(object, object)   # Grob, Qt.KeyboardModifiers
     entryCommand = pyqtSignal(str)             # a :Lily command from a key
     leave = pyqtSignal()                       # Esc: back to the editor
+    noteDragged = pyqtSignal(object, int)      # NoteHead grob, scale steps (up > 0)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,15 +75,29 @@ class ScorePane(qpageview.View):
         self._cursor_hl = _CursorHighlighter()
         self._sel_hl = _SelectionHighlighter()
         self._press = None
+        self._drag = None
+        self.drag_enabled = True
+        self.viewport().setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setStyleSheet("ScorePane { border: 2px solid transparent; }"
                            "ScorePane:focus { border: 2px solid #e08000; }")
 
-    def show_result(self, pdf: str, smap: ScoreMap | None) -> None:
-        pos = self.position() if self.pageCount() else None
+    def show_result(self, pdf: str, smap: ScoreMap | None, crop: bool = False) -> None:
+        """Show a PDF and its score map. crop: show each page only where it
+        has music (for the preview strip)."""
+        pos = self.position() if self.pageCount() and not crop else None
         zoom = self.zoomFactor()
         mode = self.viewMode()
-        self.setDocument(MuPdfDocument(pdf))
+        crops = {}
+        if crop and smap:
+            for (book, page), grobs in smap.by_page.items():
+                rects = [smap.page_rect(g) for g in grobs]
+                if book == 1 and rects:
+                    pad = 8.0
+                    crops[page] = (min(r[0] for r in rects) - pad, min(r[1] for r in rects) - pad,
+                                   max(r[2] for r in rects) + pad, max(r[3] for r in rects) + pad)
+        doc = MuPdfDocument(pdf, crops=crops)
+        self.setDocument(doc)
         self.smap = smap
         if pos is None:
             self.setViewMode(qpageview.FitWidth)
@@ -102,7 +117,7 @@ class ScorePane(qpageview.View):
                 continue
             page = self.page(g.page)
             size = page.pageSize()
-            x0, y0, x1, y1 = self.smap.page_rect(g)
+            x0, y0, x1, y1 = self._local(page, self.smap.page_rect(g))
             pad = 1.0
             areas.setdefault(page, []).append(QRectF(
                 (x0 - pad) / size.width(), (y0 - pad) / size.height(),
@@ -131,15 +146,94 @@ class ScorePane(qpageview.View):
         norm = page.mapFromPage(1, 1).point(QPointF(pos - page.pos()))
         size = page.pageSize()
         num = self.pageLayout().index(page) + 1
-        return self.smap.object_at(num, norm.x() * size.width(), norm.y() * size.height())
+        ox, oy = getattr(page, "origin", (0.0, 0.0))
+        return self.smap.object_at(num, ox + norm.x() * size.width(), oy + norm.y() * size.height())
 
-    # -- mouse -------------------------------------------------------------------
+    @staticmethod
+    def _local(page, rect):
+        """Page points -> points in the (possibly cropped) displayed page."""
+        ox, oy = getattr(page, "origin", (0.0, 0.0))
+        return rect[0] - ox, rect[1] - oy, rect[2] - ox, rect[3] - oy
+
+    def _page_of(self, viewport_pos):
+        pos = viewport_pos - self.layoutPosition()
+        page = self.pageLayout().pageAt(pos)
+        if not page:
+            return None, None
+        norm = page.mapFromPage(1, 1).point(QPointF(pos - page.pos()))
+        size = page.pageSize()
+        ox, oy = getattr(page, "origin", (0.0, 0.0))
+        return page, (self.pageLayout().index(page) + 1, ox + norm.x() * size.width(),
+                      oy + norm.y() * size.height())
+
+    def view_rect(self, g: Grob) -> QRectF | None:
+        """A grob's box in viewport pixels."""
+        if not self.smap or g.page - 1 >= self.pageCount():
+            return None
+        page = self.page(g.page)
+        size = page.pageSize()
+        x0, y0, x1, y1 = self._local(page, self.smap.page_rect(g))
+        norm = QRectF(x0 / size.width(), y0 / size.height(),
+                      (x1 - x0) / size.width(), (y1 - y0) / size.height())
+        r = page.mapToPage(1, 1).rect(norm)
+        return QRectF(r).translated(QPointF(page.pos() + self.layoutPosition()))
+
+    def _head_at(self, viewport_pos) -> Grob | None:
+        if not self.smap:
+            return None
+        _page, where = self._page_of(viewport_pos)
+        if not where:
+            return None
+        num, x, y = where
+        return self.smap.object_at(num, x, y, slop=1.0, types=("NoteHead",))
+
+    # -- mouse: click, and drag a note head up or down -------------------------
     def mousePressEvent(self, ev):
         if ev.button() == Qt.MouseButton.LeftButton:
             self._press = ev.position().toPoint()
+            head = self._head_at(self._press) if self.drag_enabled else None
+            if head is not None:
+                # Claimed: this press never scrolls the view.
+                r = self.view_rect(head)
+                st = staff_of(self.smap, head)
+                page = self.page(head.page)
+                px_per_pt = page.width / page.pageSize().width() if page.pageSize().width() else 1
+                half = half_space(self.smap, st) * px_per_pt if st else (r.height() / 2 if r else 5)
+                self._drag = {"grob": head, "y": self._press.y(), "half": max(2.0, half),
+                              "steps": 0, "active": False}
+                ev.accept()
+                return
         super().mousePressEvent(ev)
 
+    def mouseMoveEvent(self, ev):
+        d = self._drag
+        if d is not None:
+            dy = d["y"] - ev.position().y()
+            if not d["active"] and abs(dy) >= 3:
+                d["active"] = True
+                self.viewport().setCursor(Qt.CursorShape.SizeVerCursor)
+            if d["active"]:
+                steps = round(dy / d["half"])
+                if steps != d["steps"]:
+                    d["steps"] = steps
+                    self.viewport().update()
+            return
+        if not ev.buttons():
+            over = self.drag_enabled and self._head_at(ev.position().toPoint()) is not None
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor if over else Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(ev)
+
     def mouseReleaseEvent(self, ev):
+        d, self._drag = self._drag, None
+        if d is not None:
+            self.viewport().unsetCursor()
+            self.viewport().update()
+            self._press = None
+            if d["active"] and d["steps"]:
+                self.noteDragged.emit(d["grob"], d["steps"])
+            elif not d["active"]:
+                self.grobClicked.emit(d["grob"], ev.modifiers())
+            return
         super().mouseReleaseEvent(ev)
         if ev.button() == Qt.MouseButton.LeftButton and self._press is not None:
             moved = (ev.position().toPoint() - self._press).manhattanLength()
@@ -149,8 +243,43 @@ class ScorePane(qpageview.View):
                 if g is not None:
                     self.grobClicked.emit(g, ev.modifiers())
 
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        d = self._drag
+        if not d or not d["active"] or not d["steps"]:
+            return
+        r = self.view_rect(d["grob"])
+        if r is None:
+            return
+        ghost = r.translated(0, -d["steps"] * d["half"])
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(224, 128, 0)
+        p.setPen(QPen(color, 1.5))
+        color.setAlpha(110)
+        p.setBrush(color)
+        p.drawEllipse(ghost)
+        name = name_after_steps(self.smap, d["grob"], d["steps"])
+        if name:
+            f = p.font()
+            f.setBold(True)
+            p.setFont(f)
+            fm = p.fontMetrics()
+            box = QRectF(ghost.center().x() - fm.horizontalAdvance(name) / 2 - 4,
+                         ghost.top() - fm.height() - 6, fm.horizontalAdvance(name) + 8, fm.height() + 2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 230))
+            p.drawRoundedRect(box, 3, 3)
+            p.setPen(QColor(160, 80, 0))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+
     def keyPressEvent(self, ev):
         if ev.key() == Qt.Key.Key_Escape:
+            if self._drag is not None:   # cancel a drag
+                self._drag = None
+                self.viewport().unsetCursor()
+                self.viewport().update()
+                return
             self.leave.emit()
             return
         cmd = entry_command(ev)
