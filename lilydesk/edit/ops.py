@@ -1,0 +1,485 @@
+"""WYSIWYG edits as commands.
+
+Every operation works on the text through lilyedit (AndroLily's python-ly
+based edits) and reaches the buffer as minimal hunks in ONE undo step. Each
+one is registered as `:Lily <name> [args]`, so it can be mapped, recorded in
+a macro and repeated; the context bar and the score pane call the same names.
+
+Target: the note/chord/rest under the cursor, or every item in the visual
+selection when there is one.
+"""
+from __future__ import annotations
+
+import shlex
+from dataclasses import dataclass
+from typing import Callable
+
+from ..document import DocumentMirror
+from ..editor.backend import EditorBackend, Hunk
+from . import lilyedit as le
+
+NOTE_NAMES = "cdefgab"
+# Denemo's digits: 0 = whole note … 6 = 64th.
+DENEMO_DURATIONS = ["1", "2", "4", "8", "16", "32", "64"]
+ARTICULATIONS = ["staccato", "accent", "tenuto", "marcato", "staccatissimo", "portato",
+                 "fermata", "trill", "turn", "prall", "mordent", "upbow", "downbow"]
+DYNAMICS = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sf", "sfz", "fp"]
+CLEFS = ["treble", "bass", "alto", "tenor", "treble_8", "bass_8", "soprano", "percussion"]
+
+
+class EditError(Exception):
+    pass
+
+
+@dataclass
+class Context:
+    """What the cursor is on, for the context bar."""
+    kind: str                 # "note" | "chord" | "rest" | "none"
+    selection: int = 0        # number of items selected
+    marks: frozenset = frozenset()
+    duration: str | None = None
+
+
+def map_through(hunks: list[Hunk], pos: int) -> int:
+    """Where an offset in the old text ends up after the hunks."""
+    shift = 0
+    for h in sorted(hunks, key=lambda h: h.start):
+        if h.end <= pos:
+            shift += len(h.text) - (h.end - h.start)
+        elif h.start <= pos:
+            return h.start + shift
+    return pos + shift
+
+
+class EditOps:
+    def __init__(self, backend: EditorBackend, notify: Callable[[str], None] = lambda s: None):
+        self.backend = backend
+        self.notify = notify
+        self.entry_duration: str | None = None   # None: keep the prevailing one
+        self.before_op: Callable[[], None] = lambda: None
+        self.after_op: Callable[[bool], None] = lambda ok: None   # ok: it succeeded
+        self.ops: dict[str, Callable[[list[str]], object]] = {
+            "note": self.op_note, "chord": self.op_chord, "rest": self.op_rest,
+            "pitch": self.op_pitch, "step": self.op_step, "octave": self.op_octave,
+            "dur": self.op_dur, "dot": self.op_dot,
+            "sharp": lambda a: self.op_alter(["+"]), "flat": lambda a: self.op_alter(["-"]),
+            "natural": lambda a: self.op_alter(["0"]), "alter": self.op_alter,
+            "respell": self.op_respell, "delete": self.op_delete,
+            "mark": self.op_mark, "tie": lambda a: self.op_mark(["tie"]),
+            "slur": self.op_slur, "cresc": lambda a: self.op_hairpin("cresc"),
+            "decresc": lambda a: self.op_hairpin("decresc"),
+            "tuplet": self.op_tuplet, "grace": self.op_grace, "ottava": self.op_ottava,
+            "key": self.op_key, "time": self.op_time, "clef": self.op_clef,
+            "bar": self.op_bar, "tempo": self.op_tempo, "text": self.op_text,
+            "transpose": self.op_transpose, "rel2abs": self.op_rel2abs,
+            "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
+        }
+
+    def register(self) -> None:
+        for name, fn in self.ops.items():
+            self.backend.register_command(name, self._guard(fn))
+
+    def _guard(self, fn):
+        def run(args):
+            self.before_op()
+            ok = False
+            try:
+                result = fn(args)
+                ok = True
+                return result
+            except (EditError, ValueError) as e:
+                self.notify(str(e))
+                raise EditError(str(e)) from None
+            finally:
+                self.after_op(ok)
+        return run
+
+    def run(self, line: str):
+        """Run 'name args…' as typed after :Lily."""
+        name, *args = shlex.split(line)
+        return self._guard(self.ops[name])(args)
+
+    # -- text, cursor, targets ----------------------------------------------
+    def _text_and_cursor(self) -> tuple[str, int, DocumentMirror]:
+        text = self.backend.text()
+        m = DocumentMirror(text)
+        return text, m.offset(*self.backend.cursor()), m
+
+    @staticmethod
+    def items(text: str):
+        return le._items(text)
+
+    def _item_at(self, text: str, off: int, items=None):
+        """The item under (or, between items, just before) the offset."""
+        items = items if items is not None else self.items(text)
+        try:
+            return items[le._item_index(text, items, off)][0]
+        except ValueError:
+            before = [it for it, _, _ in items if it.pos <= off]
+            if before:
+                return before[-1]
+            raise EditError("no note, chord or rest here") from None
+
+    def _selected(self, text: str, m: DocumentMirror, items=None) -> list[int] | None:
+        sel = self.backend.selection()
+        if not sel:
+            return None
+        a, b = m.offset(*sel[0]), m.offset(*sel[1]) + 1
+        items = items if items is not None else self.items(text)
+        pos = [it.pos for it, _, _ in items if a <= it.pos < b or (it.pos < a < it.end)]
+        if not pos:
+            return None
+        # Pitch edits (step, alter) act on notes: add every note in range,
+        # including notes inside chords (a chord item itself starts at '>').
+        notes_in = [n.pos for n in le.notes(text) if a <= n.pos < b]
+        return sorted(set(pos) | set(notes_in))
+
+    def apply(self, old: str, new: str, cursor: int | None = None,
+              select: tuple[int, int] | None = None) -> None:
+        hunks = DocumentMirror.hunks(old, new)
+        if hunks:
+            self.backend.apply_edits(hunks)
+        nm = DocumentMirror(new)
+        if select is not None:
+            self.backend.set_selection(nm.position(select[0]), nm.position(select[1]))
+        elif cursor is not None:
+            self.backend.set_cursor(*nm.position(cursor))
+
+    def _item_end(self, text: str, pos: int) -> int:
+        """Last character of the item starting at pos (for re-selecting)."""
+        for it, _, _ in self.items(text):
+            if it.pos == pos:
+                return max(it.pos, it.end - 1)
+        return pos
+
+    def _single_or_multi(self, single: Callable[[str, int], str], multi_op: str, arg=None) -> None:
+        text, off, m = self._text_and_cursor()
+        items = self.items(text)
+        sel = self._selected(text, m, items)
+        if sel:
+            new, positions = le.multi(text, sel, multi_op, arg)
+            if positions:
+                self.apply(text, new, select=(positions[0], self._item_end(new, positions[-1])))
+            else:
+                self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), sel[0]))
+            return
+        it = self._item_at(text, off, items)
+        on_note = any(n.pos <= off < max(n.end, n.pos + 1) for n in le.notes(text))
+        if on_note or single is None:
+            new = single(text, off) if single else le.multi(text, [it.pos], multi_op, arg)[0]
+        else:
+            # On a chord's brackets, a rest, or between items: the whole item,
+            # with every note of a chord.
+            lo = text.rfind("<", 0, it.pos) if text[it.pos] == ">" else it.pos
+            inside = [n.pos for n in le.notes(text) if lo <= n.pos <= it.pos]
+            new, _ = le.multi(text, sorted({it.pos, *inside}), multi_op, arg)
+        start = it.pos if text[it.pos] != ">" else text.rfind("<", 0, it.pos)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), start))
+
+    # -- context ----------------------------------------------------------
+    def context(self) -> Context:
+        text, off, m = self._text_and_cursor()
+        try:
+            items = self.items(text)
+        except Exception:
+            return Context("none")
+        sel = self._selected(text, m, items)
+        try:
+            k = le._item_index(text, items, off)
+        except ValueError:
+            return Context("none", len(sel or ()))
+        it, _written, current = items[k]
+        src = text[it.pos:it.end]
+        if text[it.pos] == ">" or src.startswith("<"):
+            kind = "chord"
+        elif src[:1] in ("r", "R", "s") and (len(src) == 1 or not src[1].isalpha()):
+            kind = "rest"
+        else:
+            kind = "note"
+        try:
+            marks = frozenset(le.marks(text, it.pos))
+        except Exception:
+            marks = frozenset()
+        return Context(kind, len(sel or ()), marks, current)
+
+    # -- entry --------------------------------------------------------------
+    def _nearest_keys(self, text: str, pos: int, letter: str, octave_shift: int = 0) -> list[int]:
+        """MIDI key for a note name, in the octave nearest the previous note
+        (the \\relative rule), with the key signature's accidental."""
+        if letter not in NOTE_NAMES:
+            raise EditError(f"not a note name: {letter}")
+        n = NOTE_NAMES.index(letter)
+        prev = [x for x in le.notes(text) if x.pos <= pos]
+        pn, po = (prev[-1].note, prev[-1].octave) if prev else (0, 1)
+        ref = po * 7 + pn
+        o = min(range(po - 1, po + 2), key=lambda o: abs(o * 7 + n - ref))
+        return le.keys_for_steps(text, pos, [(n, o - 1 + octave_shift)])
+
+    def _parse_note(self, args: list[str]) -> tuple[str, int]:
+        if not args:
+            raise EditError("which note? e.g. :Lily note g")
+        word = args[0]
+        shift = word.count("'") - word.count(",")
+        return word.strip("',"), shift
+
+    def op_note(self, args):
+        """Insert a note after the item at the cursor: :Lily note g [8]."""
+        letter, shift = self._parse_note(args)
+        dur = args[1] if len(args) > 1 else self.entry_duration
+        text, off, _m = self._text_and_cursor()
+        items = self.items(text)
+        if items:
+            it = self._item_at(text, off, items)
+            keys = self._nearest_keys(text, it.pos, letter, shift)
+            new, start = le.insert(text, it.pos, keys, dur, after=True)
+        else:
+            keys = self._nearest_keys(text, off, letter, shift)
+            new, start = le.insert(text, off, keys, dur or "4", after=False)
+        self.apply(text, new, cursor=start)
+
+    def op_rest(self, args):
+        dur = args[0] if args else self.entry_duration
+        text, off, _m = self._text_and_cursor()
+        items = self.items(text)
+        if items:
+            it = self._item_at(text, off, items)
+            new, start = le.insert(text, it.pos, [], dur, after=True)
+        else:
+            new, start = le.insert(text, off, [], dur or "4", after=False)
+        self.apply(text, new, cursor=start)
+
+    def op_chord(self, args):
+        """Add a note to the note/chord at the cursor: :Lily chord e."""
+        letter, shift = self._parse_note(args)
+        text, off, _m = self._text_and_cursor()
+        it = self._item_at(text, off)
+        n = NOTE_NAMES.index(letter)
+        # Above the chord's top note (or the note itself).
+        here = [x for x in le.notes(text) if it.pos <= x.pos < it.end
+                or (text[it.pos] == ">" and text.rfind("<", 0, it.pos) <= x.pos < it.pos)]
+        top = max(here, key=lambda x: x.octave * 7 + x.note) if here else None
+        o = top.octave if top else 1
+        if top and n <= top.note:
+            o += 1
+        keys = le.keys_for_steps(text, it.pos, [(n, o - 1 + shift)])
+        new, start = le.add_to_chord(text, it.pos, keys)
+        self.apply(text, new, cursor=start)
+
+    def op_pitch(self, args):
+        """Change the note at the cursor to another name, nearest octave."""
+        letter, shift = self._parse_note(args)
+        n = NOTE_NAMES.index(letter)
+        text, off, _m = self._text_and_cursor()
+        ns = le.notes(text)
+        cur = ns[le._note_index(ns, off)] if any(x.pos <= off < max(x.end, x.pos + 1) for x in ns) else None
+        if cur is None:
+            it = self._item_at(text, off)
+            cur = next((x for x in ns if x.pos >= it.pos), None)
+            if cur is None:
+                raise EditError("no note here")
+        ref = cur.octave * 7 + cur.note
+        o = min(range(cur.octave - 1, cur.octave + 2), key=lambda o: abs(o * 7 + n - ref)) + shift
+        alter = le.scale_alter(le.key_at(text, cur.pos), n)
+        new = le.set_pitch(text, cur.pos, n, alter, o)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), cur.pos))
+
+    # -- changes to existing items ---------------------------------------------
+    def op_step(self, args):
+        by = int(args[0]) if args else 1
+        self._single_or_multi(lambda t, p: le.step(t, p, by), "step", by)
+
+    def op_octave(self, args):
+        by = int(args[0]) if args else 1
+        self._single_or_multi(lambda t, p: le.step(t, p, 7 * by), "step", 7 * by)
+
+    def op_dur(self, args):
+        if not args:
+            raise EditError("which duration? e.g. :Lily dur 8.")
+        d = args[0]
+        self.entry_duration = d
+        self._single_or_multi(lambda t, p: le.set_duration(t, p, d), "duration", d)
+
+    def op_dot(self, args):
+        def single(t, p):
+            items = self.items(t)
+            _it, _w, current = items[le._item_index(t, items, p)]
+            d = current[:-1] if current.endswith(".") else current + "."
+            return le.set_duration(t, p, d)
+        self._single_or_multi(single, "dot")
+
+    def op_alter(self, args):
+        """:Lily alter + | - | 0 | <whole tones, e.g. 0.5>"""
+        a = args[0] if args else "+"
+        text, off, m = self._text_and_cursor()
+        if self._selected(text, m):
+            if a in ("+", "-"):
+                self._single_or_multi(None, "alter", 0.5 if a == "+" else -0.5)
+                return
+        ns = le.notes(text)
+        it = self._item_at(text, off)
+        cur = next((x for x in ns if x.pos <= off < max(x.end, x.pos + 1)), None) \
+            or next((x for x in ns if x.pos >= it.pos), None)
+        if cur is None:
+            raise EditError("no note here")
+        if a == "+":
+            alter = cur.alter + le.Fraction(1, 2)
+        elif a == "-":
+            alter = cur.alter - le.Fraction(1, 2)
+        else:
+            alter = le.Fraction(a).limit_denominator(4)
+        new = le.set_alter(text, cur.pos, alter)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), cur.pos))
+
+    def op_respell(self, args):
+        text, off, _m = self._text_and_cursor()
+        ns = le.notes(text)
+        it = self._item_at(text, off)
+        cur = next((x for x in ns if x.pos <= off < max(x.end, x.pos + 1)), None) \
+            or next((x for x in ns if x.pos >= it.pos), None)
+        if cur is None:
+            raise EditError("no note here")
+        new = le.respell(text, cur.pos)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), cur.pos))
+
+    def op_delete(self, args):
+        text, off, m = self._text_and_cursor()
+        sel = self._selected(text, m)
+        if sel:
+            new, _ = le.multi(text, sel, "delete")
+            self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), sel[0]))
+            return
+        it = self._item_at(text, off)
+        new = le.delete(text, off if it.pos <= off < it.end else it.pos)
+        # Land on the previous item, Denemo-style (backspace feel).
+        prev = [i.pos for i, _, _ in self.items(new) if i.pos < map_through(DocumentMirror.hunks(text, new), it.pos)]
+        self.apply(text, new, cursor=prev[-1] if prev else map_through(DocumentMirror.hunks(text, new), it.pos))
+
+    def op_mark(self, args):
+        """Toggle an articulation, dynamic, tie, slur-start/-end, hairpin."""
+        if not args:
+            raise EditError("which mark? e.g. :Lily mark staccato")
+        what = args[0]
+        self._single_or_multi(lambda t, p: le.toggle(t, p, what), "toggle", what)
+
+    def _span(self, kind: str):
+        text, off, m = self._text_and_cursor()
+        sel = self._selected(text, m)
+        if not sel or len(sel) < 2:
+            raise EditError(f"select the notes for the {kind} first (visual mode)")
+        new, _ = le.span(text, [(sel[0], sel[-1])], kind, sel)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), sel[0]))
+
+    def op_slur(self, args):
+        text, off, m = self._text_and_cursor()
+        if self._selected(text, m):
+            self._span("slur")
+        else:   # no selection: toggle a slur start / end on this note
+            self.op_mark([args[0] if args else "slur-start"])
+
+    def op_hairpin(self, kind):
+        text, off, m = self._text_and_cursor()
+        if self._selected(text, m):
+            self._span(kind)
+        else:
+            self.op_mark([kind])
+
+    def _wrap(self, before: str, after: str):
+        text, off, m = self._text_and_cursor()
+        sel = self._selected(text, m)
+        if not sel:
+            sel = [self._item_at(text, off).pos]
+        new = le.wrap(text, sel, before, after)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), sel[0]))
+
+    def op_tuplet(self, args):
+        frac = args[0] if args else "3/2"
+        self._wrap(f"\\tuplet {frac} {{", "}")
+
+    def op_grace(self, args):
+        self._wrap("\\grace {", "}")
+
+    def op_ottava(self, args):
+        n = args[0] if args else "1"
+        self._wrap(f"\\ottava #{n}", "\\ottava #0")
+
+    def _change(self, kind: str, written: str):
+        text, off, _m = self._text_and_cursor()
+        it = self._item_at(text, off)
+        new = le.change(text, it.pos, kind, written)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), it.pos))
+
+    def op_key(self, args):
+        if not args:
+            raise EditError("e.g. :Lily key d major")
+        mode = args[1] if len(args) > 1 else "major"
+        self._change("key", f"\\key {args[0]} \\{mode}")
+
+    def op_time(self, args):
+        if not args:
+            raise EditError("e.g. :Lily time 3/4")
+        self._change("time", f"\\time {args[0]}")
+
+    def op_clef(self, args):
+        if not args:
+            raise EditError("e.g. :Lily clef bass")
+        c = args[0]
+        self._change("clef", f"\\clef {c}" if c.isidentifier() else f'\\clef "{c}"')
+
+    def op_bar(self, args):
+        b = args[0] if args else "|."
+        text, off, _m = self._text_and_cursor()
+        it = self._item_at(text, off)
+        new = le.change(text, it.pos, "bar", f'\\bar "{b}"', after=True)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), it.pos))
+
+    def op_tempo(self, args):
+        if not args:
+            raise EditError('e.g. :Lily tempo 4=96 or :Lily tempo "Allegro" 4=120')
+        self._change("tempo", "\\tempo " + " ".join(
+            a if "=" in a or a.startswith('"') else f'"{a}"' for a in args))
+
+    def op_text(self, args):
+        if not args:
+            raise EditError('e.g. :Lily text "dolce" [below] [bold] [italic]')
+        words, flags = args[0], set(args[1:])
+        text, off, _m = self._text_and_cursor()
+        it = self._item_at(text, off)
+        new = le.add_text(text, it.pos, words, "below" not in flags, "bold" in flags, "italic" in flags)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), it.pos))
+
+    def op_transpose(self, args):
+        """:Lily transpose c d — the selection, or the whole file."""
+        if len(args) != 2:
+            raise EditError("e.g. :Lily transpose c d")
+        text, off, m = self._text_and_cursor()
+        sel = self.backend.selection()
+        start, end = (m.offset(*sel[0]), m.offset(*sel[1]) + 1) if sel else (0, -1)
+        new = le.transpose(text, start, end, args[0], args[1])
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+
+    def op_rel2abs(self, args):
+        text, off, _m = self._text_and_cursor()
+        new = le.rel2abs(text)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+
+    # -- navigation ------------------------------------------------------------
+    def move(self, by: int) -> None:
+        text, off, m = self._text_and_cursor()
+        starts = [it.pos for it, _, _ in self.items(text)]
+        if not starts:
+            return
+        if by > 0:
+            try:
+                here = max(off, self._item_at(text, off).pos)
+            except EditError:
+                here = off
+            nxt = [p for p in starts if p > here]
+            target = nxt[0] if nxt else starts[-1]
+        else:
+            cur = self._item_at(text, off).pos
+            prv = [p for p in starts if p < cur]
+            target = prv[-1] if prv else starts[0]
+        # A chord's item starts at its '>': land on the '<' instead.
+        if text[target] == ">":
+            target = text.rfind("<", 0, target)
+        self.backend.set_cursor(*m.position(target))

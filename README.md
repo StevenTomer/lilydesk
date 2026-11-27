@@ -7,9 +7,48 @@ vimrc, plugins and macros all work.
 Status: early. Working now: embedded Neovim (your `~/.vimrc` and plugins),
 engraving on save or after a pause, click a note to jump to it, cursor and
 visual selection highlighted in the score, LilyPond errors in the quickfix
-list (`:copen`) and as diagnostics. The plan also covers MIDI playback and
-input, WYSIWYG editing ported from AndroLily, a Frescobaldi-style Qt editor
-and a Vim 9 terminal backend.
+list (`:copen`) and as diagnostics, and WYSIWYG editing (below). Planned:
+MIDI playback and input, a Frescobaldi-style Qt editor and a Vim 9 terminal
+backend.
+
+## WYSIWYG editing
+
+Every edit is a `:Lily` command acting on the note/chord/rest under the
+cursor, or on everything in the visual selection. Each is one undo step, so
+`u` undoes it and macros can record it. The context bar shows the buttons
+for what the cursor is on (each tooltip names its command) and re-engraves
+at once.
+
+| Command | Does |
+|---|---|
+| `note g [8]`, `rest [4]` | insert after the cursor (nearest octave, key-aware) |
+| `chord e` | add a note to the chord / make one |
+| `pitch a` | change the note's name, nearest octave |
+| `step ±n`, `octave ±n` | move by scale steps / octaves |
+| `dur 8.`, `dot` | duration (also used for new notes), toggle dot |
+| `sharp`, `flat`, `natural`, `respell` | accidentals, other spelling |
+| `mark staccato` / `accent` / `p` / `mf` / `tie` / `slur-start` … | toggle a mark |
+| `slur`, `cresc`, `decresc` | over the selection (or start one here) |
+| `tuplet 3/2`, `grace`, `ottava 1` | wrap the selection |
+| `key d major`, `time 3/4`, `clef bass`, `bar "|."`, `tempo 4=96`, `text "dolce"` | changes here |
+| `transpose c d`, `rel2abs` | the selection, or the whole file |
+| `next`, `prev`, `delete`, `entry` | move, delete, focus the score for note entry |
+
+Example mappings for a vimrc (only active in LilyPond buffers):
+
+    autocmd FileType lilypond nnoremap <buffer> <M-Up>   <Cmd>Lily step 1<CR>
+    autocmd FileType lilypond nnoremap <buffer> <M-Down> <Cmd>Lily step -1<CR>
+    autocmd FileType lilypond nnoremap <buffer> <LocalLeader>. <Cmd>Lily mark staccato<CR>
+
+### Denemo-style keys in the score
+
+Click a note (or `:Lily entry`): the score takes the keyboard (orange
+frame) until Esc. `a`–`g` insert a note after the cursor, Shift+letter
+adds it to the chord, Alt+letter changes the pitch; `0`–`6` set the
+duration (whole … 64th); `.` dot; `+`/`-` sharp/flat; `'`/`,` octave;
+↑/↓ step (Ctrl: octave); ←/→ previous/next; Delete/Backspace delete; `r`
+rest; `~` tie; `(` `)` slur; `<` `>` hairpins. Turn off "Note entry in
+score" to have clicks put the focus back in Vim instead.
 
 ## Run from source (Linux)
 

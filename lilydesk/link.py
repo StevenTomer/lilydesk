@@ -49,7 +49,21 @@ class ScoreLink:
 
     def grobs_at(self, mirror: DocumentMirror, line: int, col: int) -> list[Grob]:
         cur = mirror.offset(line, col)
-        return [g for g, off, n in self._live(mirror) if off <= cur < off + n]
+        found = [g for g, off, n in self._live(mirror) if off <= cur < off + n]
+        if not found:
+            # On a chord's '<' or '>' (or its duration): every note of the chord.
+            text = mirror.text
+            back = cur
+            while back > 0 and text[back:back + 1] in "0123456789.*/" and text[back]:
+                back -= 1   # on a chord's duration: step back to its '>'
+            if text[back:back + 1] == ">":
+                cur = back
+            lo = text.rfind("<", 0, cur + 1)
+            hi = text.find(">", cur)
+            if lo != -1 and hi != -1 and "\n" not in text[lo:hi] and text.find(">", lo) == hi \
+                    and text[lo + 1:lo + 2] != "<" and text[lo - 1:lo] != "<":
+                found = [g for g, off, n in self._live(mirror) if lo < off < hi]
+        return found
 
     def grobs_in(self, mirror: DocumentMirror, a: tuple[int, int], b: tuple[int, int]) -> list[Grob]:
         lo, hi = mirror.offset(*a), mirror.offset(*b)

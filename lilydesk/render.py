@@ -67,6 +67,10 @@ class RenderService(QObject):
         self.proc: QProcess | None = None
         self._job = None
         self._serial = 0
+        from PyQt6.QtCore import QCoreApplication
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.cancel)
 
     def busy(self) -> bool:
         return self.proc is not None

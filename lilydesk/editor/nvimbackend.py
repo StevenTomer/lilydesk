@@ -57,8 +57,11 @@ class NvimBackend(EditorBackend):
             self.client.call("nvim_set_var", "lilydesk_lilypond_vim", lilypond_vim_dir)
         self.grid = NvimGridWidget(self.client)
         self.grid.attach()   # continues Neovim's startup (sources bootstrap.vim)
-        # Buffers already loaded from the command line.
-        self._check_buffer(self.client.call("nvim_get_current_buf"))
+        # The file from the command line. Asynchronous: Neovim may be showing
+        # a prompt (e.g. "swap file exists") that the user answers in the
+        # grid first; until then API requests wait.
+        self.client.request("nvim_get_current_buf",
+                            callback=lambda err, b: err or self._check_buffer(b))
 
     # -- music buffers -------------------------------------------------------
     @staticmethod
@@ -187,9 +190,8 @@ class NvimBackend(EditorBackend):
 
     def set_cursor(self, line: int, col: int) -> None:
         self.client.call("nvim_win_set_cursor", 0, [line + 1, self._bytecol(line, col)])
-        # nvim_win_set_cursor triggers no CursorMoved for an embedder; report it.
         self._cursor = (line, col)
-        self.grid.update()
+        self._emit_cursor(line, col)
 
     def selection(self):
         if self._mode not in ("v", "V", "\x16"):

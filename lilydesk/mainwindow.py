@@ -8,6 +8,8 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
                              QSplitter, QToolBar)
 
+from .edit.contextbar import ContextBar
+from .edit.ops import EditError, EditOps
 from .editor.backend import EditorBackend
 from .link import ScoreLink
 from .render import RenderResult, RenderService
@@ -55,10 +57,29 @@ class MainWindow(QMainWindow):
         self.act_auto = QAction("Auto-engrave", self, checkable=True, checked=True)
         self.act_sync = QAction("Sync cursor", self, checkable=True, checked=True)
         self.act_log = self.log_dock.toggleViewAction()
-        for a in (self.act_render, self.act_auto, self.act_sync, self.act_log):
+        self.act_entry = QAction("Note entry in score", self, checkable=True, checked=True)
+        self.act_entry.setToolTip("Clicking a note keeps the focus in the score, where\n"
+                                  "a–g, 0–6, arrows, +/-, . edit like Denemo (Esc: back to Vim)")
+        for a in (self.act_render, self.act_auto, self.act_sync, self.act_entry, self.act_log):
             tb.addAction(a)
         for w in tb.findChildren(type(tb.widgetForAction(self.act_render))):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        # WYSIWYG editing: :Lily commands, the context bar, score keys.
+        self.ops = EditOps(backend, self._flash)
+        self.ops.before_op = self._before_op
+        self.ops.after_op = self._after_op
+        self.ops.register()
+        self.ctxbar = ContextBar(self)
+        self.addToolBarBreak()
+        self.addToolBar(self.ctxbar)
+        self.ctxbar.command.connect(self.run_op)
+        self.score.entryCommand.connect(self.run_op)
+        self.score.leave.connect(self.backend.focus)
+        backend.register_command("entry", lambda _a: self.score.setFocus())
+        self.ctx_timer = QTimer(self, singleShot=True, interval=120)
+        self.ctx_timer.timeout.connect(self._update_context)
+        self._op_running = False
 
         self.idle = QTimer(self, singleShot=True, interval=1200)
         self.idle.timeout.connect(self._idle_render)
@@ -127,8 +148,45 @@ class MainWindow(QMainWindow):
             self.render_now()
 
     def _on_lines(self, *_):
+        self.ctx_timer.start()
+        if self._op_running:
+            return
         if self.act_auto.isChecked():
             self.idle.start()
+
+    # -- WYSIWYG ops --------------------------------------------------------------
+    def run_op(self, line: str):
+        """Run a :Lily op from a button or a key in the score."""
+        try:
+            self.ops.run(line)
+        except EditError:
+            pass   # already shown by _flash
+        except KeyError as e:
+            self._flash(f"unknown op {e}")
+
+    def _before_op(self):
+        self._op_running = True
+
+    def _after_op(self, ok: bool):
+        # Edits from ops re-engrave at once (no idle wait): that is the
+        # WYSIWYG loop. Typing in Vim still waits for a pause.
+        self._op_running = False
+        if not ok:
+            return
+        self.ctx_timer.start()
+        if self.act_auto.isChecked():
+            QTimer.singleShot(0, self.render_now)
+
+    def _flash(self, msg: str):
+        self.statusBar().showMessage(msg, 4000)
+
+    def _update_context(self):
+        if self.mirror is None:
+            return
+        try:
+            self.ctxbar.update_context(self.ops.context())
+        except Exception as e:  # never let the bar break editing
+            self._flash(f"context: {e}")
 
     def _on_rendered(self, res: RenderResult):
         buf = self._rendering_buf
@@ -153,6 +211,7 @@ class MainWindow(QMainWindow):
 
     # -- text <-> score -------------------------------------------------------
     def _on_cursor(self, line: int, col: int, scroll: bool = True):
+        self.ctx_timer.start()
         if not self.act_sync.isChecked():
             return
         link, m = self.links.get(self.buf), self.mirror
@@ -172,7 +231,9 @@ class MainWindow(QMainWindow):
             return
         self.backend.set_cursor(*pos)
         self.score.show_cursor([grob], scroll=False)
-        self.backend.focus()
+        self.ctx_timer.start()
+        if not self.act_entry.isChecked():
+            self.backend.focus()
 
     def _editor_exited(self, _code):
         self._editor_gone = True
