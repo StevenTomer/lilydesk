@@ -71,6 +71,16 @@ class NvimBackendTest(unittest.TestCase):
         self.assertTrue(wait(lambda: len(calls) == 4), calls)
         self.assertEqual(calls[1:], [["2"]] * 3)
 
+    def test_visual_range_reaches_the_op(self):
+        seen = []
+        self.be.register_command("sel", lambda args: seen.append(self.be.selection()))
+        wait(lambda: False, 0.2)
+        # Typed as a user would: select, then ':' gives :'<,'>
+        self.nv("nvim_input", "2G0wvee:Lily sel<CR>")
+        self.assertTrue(wait(lambda: seen), "no call")
+        self.assertEqual(seen[0], ((1, 2), (1, 5)))   # c4 d
+        self.assertIsNone(self.be._req_sel)
+
     def test_unknown_op_is_reported_in_vim(self):
         self.nv("nvim_command", "silent! Lily nosuchop")
         err = self.nv("nvim_get_vvar", "errmsg")

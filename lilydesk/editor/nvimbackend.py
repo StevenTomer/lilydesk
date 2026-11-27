@@ -158,7 +158,13 @@ class NvimBackend(EditorBackend):
         name, rest = args[0], args[1:]
         if name not in self._commands:
             raise ValueError(f"unknown :Lily op '{name}'")
-        return self._commands[name](rest)
+        # :'<,'>Lily … — the visual selection it was given.
+        sel = params[1] if len(params) > 1 else None
+        self._req_sel = (tuple(sel[0]), tuple(sel[1])) if sel else None
+        try:
+            return self._commands[name](rest)
+        finally:
+            self._req_sel = None
 
     # -- EditorBackend --------------------------------------------------------
     def text(self) -> str:
@@ -198,6 +204,8 @@ class NvimBackend(EditorBackend):
         self._emit_cursor(line, col)
 
     def selection(self):
+        if getattr(self, "_req_sel", None):
+            return self._req_sel
         if self._mode not in ("v", "V", "\x16"):
             return None
         a = self.client.call("nvim_call_function", "getcharpos", ["v"])

@@ -5,8 +5,21 @@
 function! LilydeskComplete(arglead, cmdline, pos) abort
   return filter(copy(get(g:, 'lilydesk_ops', [])), 'v:val =~# "^" . a:arglead')
 endfunction
-command! -nargs=+ -complete=customlist,LilydeskComplete Lily
-      \ call rpcrequest(g:lilydesk_chan, 'lily', <q-args>)
+" From visual mode, `:` inserts '<,'> : the selection goes with the command.
+function! LilydeskSelection(range) abort
+  if a:range == 0
+    return v:null
+  endif
+  let a = getcharpos("'<")
+  let b = getcharpos("'>")
+  if visualmode() ==# 'V'
+    let a[2] = 1
+    let b[2] = strchars(getline(b[1]))
+  endif
+  return [[a[1] - 1, a[2] - 1], [b[1] - 1, max([0, min([b[2], strchars(getline(b[1]))]) - 1])]]
+endfunction
+command! -range -nargs=+ -complete=customlist,LilydeskComplete Lily
+      \ call rpcrequest(g:lilydesk_chan, 'lily', <q-args>, LilydeskSelection(<range>))
 
 augroup lilydesk
   autocmd!
