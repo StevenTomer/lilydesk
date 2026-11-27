@@ -57,12 +57,14 @@ jobs:
           $v = $env:LILYPOND_VERSION
           Invoke-WebRequest "https://gitlab.com/lilypond/lilypond/-/releases/v$v/downloads/lilypond-$v-mingw-x86_64.zip" -OutFile lilypond.zip
           Expand-Archive lilypond.zip -DestinationPath $env:RUNNER_TEMP
-          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\lilypond-$v\bin"
+          # Not on PATH: its bin folder has its own python.exe.
+          Add-Content $env:GITHUB_ENV "LILYPOND=$env:RUNNER_TEMP\lilypond-$v\bin\lilypond.exe"
       - name: Install
         run: pip install -e .[test]
       - name: Versions
+        shell: pwsh
         run: |
           nvim --version
-          lilypond --version
+          & $env:LILYPOND --version
       - name: Tests
         run: python -m pytest -v tests

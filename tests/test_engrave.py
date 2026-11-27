@@ -8,7 +8,7 @@ from fractions import Fraction
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
-from lilydesk.render import RenderService  # noqa: E402
+from lilydesk.render import RenderService, find_lilypond  # noqa: E402
 from lilydesk.score.scoremap import (ScoreMap, name_after_steps, pitch_name,  # noqa: E402
                                      staff_of, window_around)
 
@@ -28,7 +28,7 @@ def engrave(text, window=None):
     return out[0]
 
 
-@unittest.skipUnless(shutil.which("lilypond"), "LilyPond not installed")
+@unittest.skipUnless(shutil.which(find_lilypond()), "LilyPond not installed")
 class EngraveTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

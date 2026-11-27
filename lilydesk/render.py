@@ -39,8 +39,24 @@ class RenderResult:
 
 
 def find_lilypond() -> str:
+    """$LILYPOND, then PATH, then (Windows) the usual install folders. On
+    Windows LilyPond's bin folder holds its own python.exe, so it is better
+    left off PATH."""
+    env = os.environ.get("LILYPOND")
+    if env and os.path.exists(env):
+        return env
     exe = "lilypond.exe" if os.name == "nt" else "lilypond"
-    return shutil.which(exe) or exe
+    found = shutil.which(exe)
+    if found:
+        return found
+    if os.name == "nt":  # pragma: no cover
+        import glob
+        roots = [os.environ.get(v, "") for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+        hits = sorted(h for r in roots if r
+                      for h in glob.glob(os.path.join(r, "*lilypond*", "bin", exe)))
+        if hits:
+            return hits[-1]
+    return exe
 
 
 def lilypond_vim_dir(lilypond: str) -> str | None:
