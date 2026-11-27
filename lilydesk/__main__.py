@@ -56,7 +56,7 @@ def install_desktop(editor: str) -> None:
         f.write("[Desktop Entry]\nType=Application\nName=lilydesk\n"
                 "Comment=LilyPond in your own Vim, beside the score\n"
                 f"Exec={cmd} %F\nIcon=accessories-text-editor\nTerminal=false\n"
-                "Categories=AudioVideo;Audio;Music;Development;\n"
+                "Categories=AudioVideo;Audio;Music;\n"
                 "MimeType=text/x-lilypond;\n")
     print(f"Wrote {path}")
 
