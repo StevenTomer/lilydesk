@@ -52,6 +52,16 @@ class DocumentMirror:
             rem, ins = 0, len(inserted) + 1
         if start > len(self.text):  # appended past the last line
             start = len(self.text)
+        if first < last and new_lines:
+            # Editors report whole lines; log only the characters that
+            # changed, so positions elsewhere on an edited line survive.
+            p, m = 0, min(len(removed), len(inserted))
+            while p < m and removed[p] == inserted[p]:
+                p += 1
+            s = 0
+            while s < m - p and removed[-1 - s] == inserted[-1 - s]:
+                s += 1
+            start, rem, ins = start + p, rem - p - s, ins - p - s
         self.lines[first:last] = new_lines
         if not self.lines:
             self.lines = [""]
