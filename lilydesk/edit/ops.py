@@ -73,6 +73,7 @@ class EditOps:
             "bar": self.op_bar, "tempo": self.op_tempo, "text": self.op_text,
             "transpose": self.op_transpose, "rel2abs": self.op_rel2abs,
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
+            "header": self.op_header, "paper": self.op_paper, "staffsize": self.op_staffsize,
         }
 
     def register(self) -> None:
@@ -461,6 +462,28 @@ class EditOps:
         text, off, _m = self._text_and_cursor()
         new = le.rel2abs(text)
         self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+
+    # -- score settings ------------------------------------------------------
+    def set_settings(self, values: dict) -> None:
+        text, off, _m = self._text_and_cursor()
+        new = le.set_settings(text, values)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+
+    def op_header(self, args):
+        """:Lily header title "Minuet in G" — an empty value removes the field."""
+        if not args or args[0] not in le.HEADER_FIELDS:
+            raise EditError("e.g. :Lily header title \"Minuet\" (fields: "
+                            + ", ".join(le.HEADER_FIELDS) + ")")
+        self.set_settings({args[0]: " ".join(args[1:])})
+
+    def op_paper(self, args):
+        """:Lily paper a4 [landscape] — no size: LilyPond's default."""
+        self.set_settings({"paper": args[0] if args else None,
+                           "landscape": len(args) > 1 and args[1] == "landscape"})
+
+    def op_staffsize(self, args):
+        """:Lily staffsize 18 — no size: the default."""
+        self.set_settings({"staff_size": float(args[0]) if args else None})
 
     # -- navigation ------------------------------------------------------------
     def move(self, by: int) -> None:

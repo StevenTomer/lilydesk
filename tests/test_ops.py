@@ -122,3 +122,71 @@ class OpsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettingsAndLyricsTest(unittest.TestCase):
+    def test_header_paper_staffsize(self):
+        be = FakeBackend('\\version "2.24.0"\n{ c\'4 }\n')
+        ops = EditOps(be)
+        ops.run('header title "My Song"')
+        ops.run("header composer Anon")
+        ops.run("paper letter landscape")
+        ops.run("staffsize 18")
+        t = be.text()
+        self.assertIn('title = "My Song"', t)
+        self.assertIn('composer = "Anon"', t)
+        self.assertIn('#(set-default-paper-size "letterlandscape")', t)
+        self.assertIn("#(set-global-staff-size 18)", t)
+        ops.run("header title")
+        self.assertNotIn("title", be.text())
+
+
+class LyricsPanelTest(unittest.TestCase):
+    SRC = ("\\version \"2.24.0\"\nmelody = \\relative { c'4 d e f | g2 g }\n"
+           "\\score { \\new Staff { \\melody } \\addlyrics { Twin -- kle twin -- kle lit -- tle } }\n")
+
+    def setUp(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication([])
+        from lilydesk.edit.panels import LyricsPanel
+        self.be = FakeBackend(self.SRC)
+        self.ops = EditOps(self.be)
+        self.panel = LyricsPanel(self.be.text, lambda old, new, pos: self.ops.apply(old, new, cursor=pos))
+
+    def test_load_from_lyrics_edit_and_add_verse(self):
+        self.assertTrue(self.panel.load(self.SRC.index("twin")))
+        self.assertEqual(self.panel.verses_in_panel(), ["Twin-kle twin-kle lit-tle"])
+        self.assertIn("1: 6 syllables", self.panel.check.text())   # melody in a variable
+        self.panel.tabs.widget(0).setPlainText("Twin-kle twin-kle lit-tle star")
+        self.panel.add_verse()
+        self.panel.tabs.widget(1).setPlainText("Up a-bove the world so")
+        self.panel.apply()
+        t = self.be.text()
+        self.assertIn("lit -- tle star", t)
+        self.assertIn("Up a -- bove the world so", t)
+        self.assertEqual(len(self.be.undo_stack), 1)
+        self.assertEqual(self.panel.tabs.count(), 2)
+
+    def test_remove_first_verse_keeps_second(self):
+        self.panel.load(self.SRC.index("twin"))
+        self.panel.add_verse()
+        self.panel.tabs.widget(1).setPlainText("Up a-bove the world so high")
+        self.panel.apply()
+        self.panel.tabs.widget(0).setPlainText("")
+        self.panel.apply()
+        t = self.be.text()
+        self.assertNotIn("Twin", t)
+        self.assertIn("Up a -- bove", t)
+
+
+    def test_inline_melody_counts_notes(self):
+        from lilydesk.edit.panels import LyricsPanel
+        src = "\\relative { c'4 d e f | g2 g }\n\\addlyrics { Twin -- kle twin -- kle lit -- tle }\n"
+        be = FakeBackend(src)
+        panel = LyricsPanel(be.text, lambda *a: None)
+        panel.load(src.index("d e"))
+        self.assertIn("6/6 ✓", panel.check.text())
+        panel.tabs.widget(0).setPlainText("Twin-kle twin-kle")
+        self.assertIn("4/6 fewer", panel.check.text())

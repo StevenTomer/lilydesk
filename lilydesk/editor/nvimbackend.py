@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 from typing import Callable
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -148,7 +149,10 @@ class NvimBackend(EditorBackend):
         return [text.split("\n"), "v"]
 
     def _on_lily(self, params):
-        args = [str(a) for a in params[0]]
+        # The command line as typed (<q-args>), split like a shell would, so
+        # :Lily header title "Minuet in G" gives one argument for the title.
+        raw = params[0]
+        args = shlex.split(raw) if isinstance(raw, str) else [str(a) for a in raw]
         if not args:
             raise ValueError("usage: :Lily <op> [args]")
         name, rest = args[0], args[1:]

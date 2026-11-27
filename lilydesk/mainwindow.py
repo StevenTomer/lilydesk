@@ -14,6 +14,8 @@ PREVIEW_THRESHOLD_S = 1.5
 
 from .edit.contextbar import ContextBar
 from .edit.ops import EditError, EditOps
+from .edit.panels import LyricsPanel, SettingsDialog
+from .edit import lilyedit
 from .editor.backend import EditorBackend
 from .link import ScoreLink
 from .render import RenderResult, RenderService
@@ -84,7 +86,9 @@ class MainWindow(QMainWindow):
         self.act_entry = QAction("Note entry in score", self, checkable=True, checked=True)
         self.act_entry.setToolTip("Clicking a note keeps the focus in the score, where\n"
                                   "a–g, 0–6, arrows, +/-, . edit like Denemo (Esc: back to Vim)")
-        for a in (self.act_render, self.act_auto, self.act_sync, self.act_entry, self.act_log):
+        self.act_settings = QAction("Score settings…", self, triggered=self.open_settings)
+        self.act_settings.setToolTip("Title, composer…, paper and staff size\n:Lily settings")
+        for a in (self.act_render, self.act_auto, self.act_sync, self.act_entry, self.act_settings, self.act_log):
             tb.addAction(a)
         for w in tb.findChildren(type(tb.widgetForAction(self.act_render))):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -104,6 +108,17 @@ class MainWindow(QMainWindow):
             pane.grobClicked.connect(lambda g, mods, p=pane: self._on_grob_clicked(g, mods, p))
             pane.noteDragged.connect(lambda g, steps, p=pane: self._on_note_dragged(g, steps, p))
         backend.register_command("entry", lambda _a: self.score.setFocus())
+        self.lyrics = LyricsPanel(self.backend.text, self._apply_lyrics, self)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.lyrics)
+        self.tabifyDockWidget(self.log_dock, self.lyrics)
+        self.lyrics.hide()
+        act_lyrics = self.lyrics.toggleViewAction()
+        act_lyrics.setText("Lyrics")
+        act_lyrics.setToolTip("The lyrics of the melody at the cursor, as plain text\n:Lily lyrics")
+        tb.insertAction(self.act_log, act_lyrics)
+        # From Vim: run after the command returns, so Vim isn't held while a form is open.
+        backend.register_command("settings", lambda _a: QTimer.singleShot(0, self.open_settings))
+        backend.register_command("lyrics", lambda _a: QTimer.singleShot(0, self.open_lyrics))
         self.ctx_timer = QTimer(self, singleShot=True, interval=120)
         self.ctx_timer.timeout.connect(self._update_context)
         self._op_running = False
@@ -244,6 +259,37 @@ class MainWindow(QMainWindow):
         if self.act_auto.isChecked():
             QTimer.singleShot(0, self.render_now)
 
+    def _cursor_offset(self) -> int:
+        from .document import DocumentMirror
+        return DocumentMirror(self.backend.text()).offset(*self.backend.cursor())
+
+    def open_settings(self):
+        if self.mirror is None:
+            return
+        dlg = SettingsDialog(lilyedit.settings(self.backend.text()), self)
+        if dlg.exec() and dlg.values():
+            self._before_op()
+            try:
+                self.ops.set_settings(dlg.values())
+                ok = True
+            except Exception as e:
+                self._flash(str(e))
+                ok = False
+            self._after_op(ok)
+        self.backend.focus()
+
+    def open_lyrics(self, offset: int | None = None):
+        if self.mirror is None:
+            return
+        if self.lyrics.load(self._cursor_offset() if offset is None else offset):
+            self.lyrics.show()
+            self.lyrics.raise_()
+
+    def _apply_lyrics(self, old: str, new: str, cursor: int):
+        self._before_op()
+        self.ops.apply(old, new, cursor=cursor)
+        self._after_op(True)
+
     def _flash(self, msg: str):
         self.statusBar().showMessage(msg, 4000)
 
@@ -312,6 +358,9 @@ class MainWindow(QMainWindow):
     def _on_grob_clicked(self, grob, _mods, pane=None):
         pane = pane or self.score
         if not self._goto_grob(grob, pane):
+            return
+        if grob.type == "LyricText":   # a sung word: its verse, in the lyrics panel
+            self.open_lyrics()
             return
         pane.show_cursor([grob], scroll=False)
         self.ctx_timer.start()

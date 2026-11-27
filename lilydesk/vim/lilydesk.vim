@@ -6,7 +6,7 @@ function! LilydeskComplete(arglead, cmdline, pos) abort
   return filter(copy(get(g:, 'lilydesk_ops', [])), 'v:val =~# "^" . a:arglead')
 endfunction
 command! -nargs=+ -complete=customlist,LilydeskComplete Lily
-      \ call rpcrequest(g:lilydesk_chan, 'lily', [<f-args>])
+      \ call rpcrequest(g:lilydesk_chan, 'lily', <q-args>)
 
 augroup lilydesk
   autocmd!

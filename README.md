@@ -33,6 +33,8 @@ at once.
 | `key d major`, `time 3/4`, `clef bass`, `bar "|."`, `tempo 4=96`, `text "dolce"` | changes here |
 | `transpose c d`, `rel2abs` | the selection, or the whole file |
 | `next`, `prev`, `delete`, `entry` | move, delete, focus the score for note entry |
+| `header title "…"`, `paper a4 [landscape]`, `staffsize 18` | score settings |
+| `settings`, `lyrics`, `preview auto\|always\|off` | open the forms; fast preview mode |
 
 Example mappings for a vimrc (only active in LilyPond buffers):
 
@@ -53,6 +55,18 @@ score" to have clicks put the focus back in Vim instead.
 Drag a note head up or down to move it by scale steps (key-aware): a ghost
 note with its new name follows the mouse, Esc cancels. It is `:Lily step n`
 on that note, so `u` undoes it.
+
+### Score settings and lyrics
+
+"Score settings…" (`:Lily settings`) edits the title, composer and other
+header fields, the paper size and the staff size; from Vim, `:Lily header
+title "Minuet in G"`, `:Lily paper letter landscape`, `:Lily staffsize 18`.
+
+The Lyrics panel (`:Lily lyrics`, or click a sung word in the score) shows
+the verses of the melody at the cursor as plain text — `Twin-kle star_`
+for `Twin -- kle star __` — with a syllables/notes count per verse. Apply
+writes all changed verses as one undo step; "+ Verse" adds `\addlyrics`,
+and emptying a verse removes it.
 
 ### Fast preview
 
