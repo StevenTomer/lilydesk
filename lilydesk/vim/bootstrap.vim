@@ -9,6 +9,11 @@ if isdirectory(s:vimdir)
   execute 'set packpath^=' . fnameescape(s:vimdir)
 endif
 
+" LilyPond's own Vim files (syntax, indent, ftplugin), if the app found them.
+if exists('g:lilydesk_lilypond_vim') && isdirectory(g:lilydesk_lilypond_vim)
+  execute 'set runtimepath+=' . fnameescape(g:lilydesk_lilypond_vim)
+endif
+
 " 2. Source the user's vimrc. Lines that only gvim understands
 "    (guioptions) are commented out first so they cannot raise errors.
 let s:vimrc = get(g:, 'lilydesk_vimrc', '')
@@ -18,8 +23,15 @@ if empty(s:vimrc)
   endfor
 endif
 if !empty(s:vimrc) && filereadable(s:vimrc)
+  " Plugins stay in the Vim tree (vim-plug would use stdpath('data') in Neovim).
+  let g:plug_home = get(g:, 'plug_home', s:vimdir . '/plugged')
   let s:lines = map(readfile(s:vimrc),
         \ {_, l -> l =~# '^\s*set\s\+guioptions' ? '" [lilydesk] ' . l : l})
+  " The vimrc sees itself as running in Vim (only the vimrc, not plugins), so
+  " its has('nvim') branches pick ~/.vim and never fetch a second vim-plug.
+  if get(g:, 'lilydesk_vimrc_as_vim', 1)
+    call map(s:lines, {_, l -> substitute(l, "has(\\s*['\"]nvim['\"]\\s*)", '0', 'g')})
+  endif
   let s:tmp = tempname() . '.vim'
   call writefile(s:lines, s:tmp)
   let $MYVIMRC = s:vimrc

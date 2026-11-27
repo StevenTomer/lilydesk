@@ -1,0 +1,8 @@
+PyQt6>=6.5
+msgpack>=1.0
+python-ly>=0.9
+qpageview>=1.0
+pymupdf>=1.24
+
+[test]
+pytest

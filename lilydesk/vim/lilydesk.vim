@@ -27,3 +27,37 @@ function _G.lilydesk_apply(buf, hunks)
   end
 end
 LUA
+
+" Highlights the app draws in the buffer (the note under the score cursor,
+" playback). `default` so a colorscheme or vimrc can override them.
+function! s:Colors() abort
+  highlight default LilydeskScore guibg=#5a3a10 gui=bold
+  highlight default LilydeskPlay guibg=#1f4f2f
+endfunction
+call s:Colors()
+augroup lilydesk_colors
+  autocmd!
+  autocmd ColorScheme * call s:Colors()
+augroup END
+
+" Clipboard through the app (works on Wayland, X11 and Windows without
+" xclip/wl-clipboard/win32yank), unless the vimrc chose a provider.
+if !exists('g:clipboard')
+  let g:clipboard = {
+        \ 'name': 'lilydesk',
+        \ 'copy': {
+        \   '+': {lines, regtype -> rpcnotify(g:lilydesk_chan, 'clip_set', '+', lines, regtype)},
+        \   '*': {lines, regtype -> rpcnotify(g:lilydesk_chan, 'clip_set', '*', lines, regtype)},
+        \ },
+        \ 'paste': {
+        \   '+': {-> rpcrequest(g:lilydesk_chan, 'clip_get', '+')},
+        \   '*': {-> rpcrequest(g:lilydesk_chan, 'clip_get', '*')},
+        \ },
+        \ }
+endif
+
+" Re-attach after :e! and similar (Neovim detaches buffer updates on reload).
+augroup lilydesk_reload
+  autocmd!
+  autocmd BufReadPost * call rpcnotify(g:lilydesk_chan, 'bufenter', bufnr(), expand('<afile>:p'))
+augroup END
