@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "LilyPond editing in your own (Neo)Vim, beside a linked score"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
-dependencies = ["PyQt6>=6.5", "msgpack>=1.0", "python-ly>=0.9", "qpageview>=1.0", "pymupdf>=1.24"]
+dependencies = ["PyQt6>=6.5", "msgpack>=1.0", "python-ly>=0.9", "qpageview>=1.0", "pymupdf>=1.24",
+                "pyte>=0.8", "ptyprocess>=0.7; sys_platform != 'win32'",
+                "pywinpty>=2.0; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 test = ["pytest"]

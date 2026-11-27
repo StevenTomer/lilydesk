@@ -11,6 +11,16 @@ list (`:copen`) and as diagnostics, and WYSIWYG editing (below). Planned:
 MIDI playback and input, a Frescobaldi-style Qt editor and a Vim 9 terminal
 backend.
 
+## Real Vim 9
+
+`./lilydesk.sh --editor vim file.ly` runs your own `vim` in a terminal in
+the window, with your vimrc exactly as it is (only LilyPond's syntax files
+are added to 'runtimepath', and 'ttymouse' is set to sgr for the terminal).
+lilydesk_vim.vim connects back over Vim's JSON channel; `:Lily` waits for
+the app's answer and makes its edits before returning, so macros replay
+exactly. Not yet: the system clipboard from this Vim (use Neovim, or a Vim
+built with +clipboard), and Windows (needs pywinpty).
+
 ## The Frescobaldi-style editor
 
 `./lilydesk.sh --editor qt file.ly` uses a plain Qt editor instead of Vim:
