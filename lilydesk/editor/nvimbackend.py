@@ -263,6 +263,12 @@ class NvimBackend(EditorBackend):
         # insert mode, and any prompt (e.g. :confirm) appears in the grid.
         self.client.request("nvim_input", "<C-\\><C-n>:" + cmd.replace("<", "<lt>") + "<CR>")
 
+    def request_close(self) -> bool:
+        # Like gvim: :confirm qa asks about unsaved buffers and removes swap
+        # files; the window closes when Neovim exits.
+        self.command("confirm qa")
+        return False
+
     def quit(self, timeout_ms: int = 3000) -> None:
         """Ask Neovim to quit (discarding nothing: fails if buffers are modified),
         killing it only if it does not exit in time."""

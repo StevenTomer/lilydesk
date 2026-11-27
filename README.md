@@ -11,6 +11,14 @@ list (`:copen`) and as diagnostics, and WYSIWYG editing (below). Planned:
 MIDI playback and input, a Frescobaldi-style Qt editor and a Vim 9 terminal
 backend.
 
+## The Frescobaldi-style editor
+
+`./lilydesk.sh --editor qt file.ly` uses a plain Qt editor instead of Vim:
+python-ly syntax colours, `\command` completion, auto-indent, wavy
+underlines on LilyPond errors, and the usual shortcuts (Ctrl+O/S/N, Ctrl+Z).
+Everything else — the linked score, the context bar, Denemo keys, drag,
+preview, lyrics — works the same; `:Lily` commands are on Ctrl+K.
+
 ## WYSIWYG editing
 
 Every edit is a `:Lily` command acting on the note/chord/rest under the

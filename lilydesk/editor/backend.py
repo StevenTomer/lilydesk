@@ -90,6 +90,14 @@ class EditorBackend(ABC):
     def focus(self) -> None:  # pragma: no cover
         pass
 
+    def request_close(self) -> bool:
+        """May the window close now? (Ask about unsaved work.)"""
+        return True
+
+    def path(self) -> str:
+        """The file of the current music buffer ('' if unsaved)."""
+        return ""
+
     # -- helpers for subclasses ---------------------------------------------
     def _emit_lines(self, first: int, last: int, new_lines: list[str], tick: int) -> None:
         for f in self.on_lines:

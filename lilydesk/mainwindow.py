@@ -141,6 +141,11 @@ class MainWindow(QMainWindow):
             "Engraving the whole score…" if self.preview_box.isVisible() else "Engraving…"))
         render.finished.connect(self._on_rendered)
         self.preview_render.finished.connect(self._on_preview)
+        # An editor that owns menus and shortcuts (the Qt editor; Vim has none).
+        if getattr(backend, "actions", None):
+            menu = self.menuBar().addMenu("&File")
+            for a in backend.actions:
+                menu.addAction(a)
         self.resize(1500, 950)
         QTimer.singleShot(0, self._initial)
 
@@ -379,12 +384,10 @@ class MainWindow(QMainWindow):
         self.close()
 
     def closeEvent(self, ev):
-        # Like gvim: closing the window is :confirm qa, so Vim asks about
-        # unsaved buffers and removes its swap files. The window closes when
-        # Vim exits.
-        if hasattr(self.backend, "command") and not getattr(self, "_editor_gone", False):
+        # The editor decides (Vim: :confirm qa, and the window closes when Vim
+        # exits; the Qt editor: asks to save).
+        if not getattr(self, "_editor_gone", False) and not self.backend.request_close():
             ev.ignore()
-            self.backend.command("confirm qa")
             return
         self.render.cancel()
         self.preview_render.cancel()
