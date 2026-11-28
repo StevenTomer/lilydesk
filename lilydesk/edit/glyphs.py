@@ -27,14 +27,18 @@ GLYPH_NAMES = [
     "scripts.turn", "scripts.prall", "scripts.mordent", "scripts.upbow", "scripts.downbow",
     "scripts.segno", "scripts.coda", "scripts.rcomma", "scripts.espr",
     "clefs.G", "clefs.F", "clefs.C", "timesig.C44", "pedal.Ped",
+    "scripts.uupbow", "scripts.udownbow",
 ]
+# Names that changed between LilyPond versions (2.25 has up/down variants).
+ALIASES = {"scripts.upbow": ("scripts.uupbow",), "scripts.downbow": ("scripts.udownbow",)}
 
 _QUERY = r"""
 #(let ((font (ly:system-font-load "emmentaler-20")))
    (for-each (lambda (n)
                ;; name -> glyph index -> code point (2.25 dropped
                ;; ly:font-glyph-name-to-charcode; this works in both)
-               (let ((c (ly:font-index-to-charcode font (ly:font-glyph-name-to-index font n))))
+               (let* ((i (ly:font-glyph-name-to-index font n))
+                      (c (if (< i 0) 0 (ly:font-index-to-charcode font i))))
                  (format #t "GLYPH ~a ~a\n" n c)))
              '(%s)))
 """
@@ -113,12 +117,12 @@ class MusicFont(QObject):
             os.unlink(self._query_file)
         except OSError:
             pass
-        codes = {}
+        codes = {n: 0 for n in GLYPH_NAMES}     # 0: not in this version's font
         for line in out.splitlines():
             parts = line.split()
             if len(parts) == 3 and parts[0] == "GLYPH" and parts[2].isdigit():
                 codes[parts[1]] = int(parts[2])
-        if codes:
+        if any(codes.values()):
             self.codes = codes
             try:
                 os.makedirs(os.path.dirname(self._cache), exist_ok=True)
@@ -129,8 +133,11 @@ class MusicFont(QObject):
             self.ready.emit()
 
     def char(self, name: str) -> str | None:
-        c = self.codes.get(name)
-        return chr(c) if c else None
+        for n in (name, *ALIASES.get(name, ())):
+            c = self.codes.get(n)
+            if c:
+                return chr(c)
+        return None
 
     @property
     def ok(self) -> bool:
