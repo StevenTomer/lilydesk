@@ -39,13 +39,28 @@ _QUERY = r"""
 
 
 def emmentaler_file(lilypond: str) -> str | None:
+    """LilyPond's own copy (share/lilypond/<version>/fonts/otf), or one a
+    distribution installed with the system fonts (Fedora: share/fonts/lilypond)."""
     exe = shutil.which(lilypond) or lilypond
     if not exe or not os.path.exists(exe):
         return None
     base = os.path.dirname(os.path.dirname(os.path.realpath(exe)))
-    found = sorted(glob.glob(os.path.join(base, "share", "lilypond", "*", "fonts", "otf",
-                                          "emmentaler-20.otf")))
-    return found[-1] if found else None
+    for pattern in (("share", "lilypond", "*", "fonts", "otf"), ("share", "fonts", "lilypond"),
+                    ("share", "fonts", "*", "lilypond"), ("share", "fonts", "opentype", "*")):
+        found = sorted(glob.glob(os.path.join(base, *pattern, "emmentaler-20.otf")))
+        if found:
+            return found[-1]
+    return None
+
+
+def _cache_key(exe: str) -> str:
+    import hashlib
+    real = os.path.realpath(shutil.which(exe) or exe)
+    try:
+        stamp = str(os.path.getmtime(real))
+    except OSError:
+        stamp = ""
+    return hashlib.sha1((real + stamp).encode()).hexdigest()[:12]
 
 
 class MusicFont(QObject):
@@ -59,17 +74,17 @@ class MusicFont(QObject):
         self.codes: dict[str, int] = {}
         self._proc: QProcess | None = None
         path = emmentaler_file(lilypond)
-        if not path:
-            return
-        fid = QFontDatabase.addApplicationFont(path)
+        fid = QFontDatabase.addApplicationFont(path) if path else -1
         fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
-        if not fams:
+        if fams:
+            self.family = fams[0]
+        elif "Emmentaler-20" in QFontDatabase.families():
+            self.family = "Emmentaler-20"      # installed as a system font
+        else:
             return
-        self.family = fams[0]
         cache_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation) \
             or tempfile.gettempdir()
-        version = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
-        self._cache = os.path.join(cache_dir, f"emmentaler-{version}.json")
+        self._cache = os.path.join(cache_dir, f"emmentaler-{_cache_key(lilypond)}.json")
         try:
             with open(self._cache, encoding="utf-8") as f:
                 codes = json.load(f)

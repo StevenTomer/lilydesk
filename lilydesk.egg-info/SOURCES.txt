@@ -15,8 +15,10 @@ lilydesk.egg-info/requires.txt
 lilydesk.egg-info/top_level.txt
 lilydesk/edit/LILYEDIT_SOURCE
 lilydesk/edit/__init__.py
-lilydesk/edit/contextbar.py
+lilydesk/edit/glyphs.py
+lilydesk/edit/keypad.py
 lilydesk/edit/lilyedit.py
+lilydesk/edit/marks.py
 lilydesk/edit/ops.py
 lilydesk/edit/panels.py
 lilydesk/editor/__init__.py
@@ -37,9 +39,12 @@ lilydesk/score/scorepane.py
 lilydesk/vim/bootstrap.vim
 lilydesk/vim/lilydesk.vim
 lilydesk/vim/lilydesk_vim.vim
+lilydesk/vim/lilypond-format/autoload/lilypond/format.vim
+lilydesk/vim/lilypond-format/plugin/lilypond_format.vim
 tests/test_document.py
 tests/test_engrave.py
 tests/test_link.py
+tests/test_marks.py
 tests/test_nvim.py
 tests/test_ops.py
 tests/test_qttext.py
