@@ -32,7 +32,9 @@ GLYPH_NAMES = [
 _QUERY = r"""
 #(let ((font (ly:system-font-load "emmentaler-20")))
    (for-each (lambda (n)
-               (let ((c (ly:font-glyph-name-to-charcode font n)))
+               ;; name -> glyph index -> code point (2.25 dropped
+               ;; ly:font-glyph-name-to-charcode; this works in both)
+               (let ((c (ly:font-index-to-charcode font (ly:font-glyph-name-to-index font n))))
                  (format #t "GLYPH ~a ~a\n" n c)))
              '(%s)))
 """
