@@ -184,6 +184,52 @@ def key_at(smap: ScoreMap, st: Grob, x: float) -> dict[int, float]:
     return {a["step"]: float(Fraction(a["alteration"])) for a in best.raw["keyAlterations"]}
 
 
+def _middle_c(smap: ScoreMap, st: Grob, x: float) -> int:
+    """The staff position of middle C under the clef in effect at x (a
+    treble clef when there is none)."""
+    _sx0, sy0, _sx1, sy1 = smap.page_rect(st)
+    best, best_x = None, None
+    mods = []
+    for g in smap.by_page.get((st.book, st.page), ()):
+        if g.type not in ("Clef", "ClefModifier"):
+            continue
+        gx0, gy0, gx1, gy1 = smap.page_rect(g)
+        if gx0 > x or not (sy0 - 3 <= (gy0 + gy1) / 2 <= sy1 + 3):
+            continue
+        if g.type == "ClefModifier":
+            mods.append(g)
+        elif g.raw.get("clefGlyph") and (best_x is None or gx0 > best_x):
+            best, best_x = g, gx0
+    if best is None:
+        return -6
+    glyph, p = best.raw["clefGlyph"], best.staff_position or 0
+    c = p - 4 if glyph.startswith("clefs.G") else p + 4 if glyph.startswith("clefs.F") else \
+        p if glyph.startswith("clefs.C") else -6
+    bx0, _by0, bx1, _by1 = smap.page_rect(best)
+    for m in mods:
+        mx0, _my0, mx1, _my1 = smap.page_rect(m)
+        if mx0 <= bx1 and mx1 >= bx0 and m.raw.get("clefOctave"):
+            c -= 7 * m.raw["clefOctave"]       # treble_8: the notes sound lower
+            break
+    return c
+
+
+STEP_SEMITONES = (0, 2, 4, 5, 7, 9, 11)
+
+
+def pitch_at(smap: ScoreMap, st: Grob, x: float, y: float) -> tuple[int, float, int, int]:
+    """The note on the line or space of staff st at (x, y), page points:
+    (step, alteration from the key signature, octave with 0 = from middle C
+    up, MIDI key)."""
+    _sx0, sy0, _sx1, _sy1 = smap.page_rect(st)
+    pos = round(_top_line(st) - (y - sy0) / half_space(smap, st))
+    d = pos - _middle_c(smap, st, x)
+    step, octave = d % 7, d // 7
+    alter = key_at(smap, st, x).get(step, 0.0)
+    key = 60 + 12 * octave + STEP_SEMITONES[step] + round(alter * 2)
+    return step, alter, octave, key
+
+
 def name_after_steps(smap: ScoreMap, g: Grob, steps: int) -> str | None:
     """The note `steps` scale steps above head g, spelled for the key there."""
     p = g.raw.get("pitch")

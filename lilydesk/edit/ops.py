@@ -60,6 +60,9 @@ class EditOps:
         self.backend = backend
         self.notify = notify
         self.entry_duration: str | None = None   # None: keep the prevailing one
+        # Called when a duration was chosen with no note to change (an empty
+        # part): it is for the notes entered next.
+        self.entry_duration_chosen: Callable[[str], None] = lambda d: None
         # The system clipboard (the app connects Qt's): copied music goes
         # there as text; pasting it back keeps every pitch.
         self.clipboard_get: Callable[[], str] = lambda: ""
@@ -191,7 +194,13 @@ class EditOps:
             else:
                 self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), sel[0]))
             return
-        it = self._item_at(text, off, items)
+        # Only the music the cursor is in: in a part with nothing in it yet,
+        # an edit never reaches into another variable (the empty bars, say).
+        lo, hi = _top_block(text, off)
+        block = [x for x in items if lo <= le._item_start(text, x[0]) < hi]
+        if not block:
+            raise EditError("no note, chord or rest here")
+        it = self._item_at(text, off, block)
         on_note = any(n.pos <= off < max(n.end, n.pos + 1) for n in le.notes(text))
         if on_note or single is None:
             new = single(text, off) if single else le.multi(text, [it.pos], multi_op, arg)[0]
@@ -565,6 +574,13 @@ class EditOps:
             raise EditError("which duration? e.g. :Lily dur 8.")
         d = args[0]
         self.entry_duration = d
+        text, off, m = self._text_and_cursor()
+        lo, hi = _top_block(text, off)
+        if not self._selected(text, m) and \
+                not any(lo <= le._item_start(text, x[0]) < hi for x in self.items(text)):
+            self.notify(f"New notes: {d}")
+            self.entry_duration_chosen(d)
+            return
         self._single_or_multi(lambda t, p: le.set_duration(t, p, d), "duration", d)
 
     def op_dot(self, args):

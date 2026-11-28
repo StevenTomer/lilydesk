@@ -9,7 +9,7 @@ import qpageview
 from qpageview import highlight
 
 from .mupdfpage import MuPdfDocument
-from .scoremap import ITEM_TYPES, SELECTABLE, Grob, ScoreMap, caret_line, half_space, name_after_steps, staff_of
+from .scoremap import ITEM_TYPES, SELECTABLE, Grob, ScoreMap, _top_line, caret_line, half_space, name_after_steps, pitch_at, pitch_name, staff_of
 
 
 class _CursorHighlighter(highlight.Highlighter):
@@ -63,6 +63,7 @@ def entry_command(ev) -> str | None:
         K.Key_Delete: "delete", K.Key_Backspace: "delete",
         K.Key_R: "rest",
         K.Key_Space: "play",
+        K.Key_N: "enternotes",
     }
     if key in simple and not alt:
         return simple[key]
@@ -96,6 +97,8 @@ class ScorePane(qpageview.View):
         self._play_hl = _PlayHighlighter()
         self._press = None
         self._drag = None
+        self.enter_notes = False      # Enter notes: a click on a staff puts a note there
+        self._hover = None            # (view rect, name) of the ghost note under the mouse
         self._band: QRubberBand | None = None
         self._caret = None            # (anchor grob, after)
         self.drag_enabled = True
@@ -350,6 +353,7 @@ class ScorePane(qpageview.View):
                 self._band.show()
             return
         if not ev.buttons():
+            self._update_hover(ev.position().toPoint())
             over = self.drag_enabled and self._head_at(ev.position().toPoint()) is not None
             self.viewport().setCursor(Qt.CursorShape.OpenHandCursor if over else Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(ev)
@@ -398,6 +402,8 @@ class ScorePane(qpageview.View):
                           3.0 if focus else 2.0, cap=Qt.PenCapStyle.RoundCap))
             p.drawLine(r.topLeft(), r.bottomLeft())
             p.end()
+        if self._hover is not None and self._drag is None:
+            self._paint_hover()
         d = self._drag
         if not d or not d["active"] or not d["steps"]:
             return
@@ -425,6 +431,53 @@ class ScorePane(qpageview.View):
             p.drawRoundedRect(box, 3, 3)
             p.setPen(QColor(160, 80, 0))
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+
+    def _update_hover(self, vpos):
+        """Enter notes: a ghost note on the line or space under the mouse."""
+        hover = None
+        if self.enter_notes and self.smap and self._head_at(vpos) is None:
+            hit = self.staff_at(vpos)
+            if hit is not None:
+                st, x, y = hit
+                step, alter, octave, _key = pitch_at(self.smap, st, x, y)
+                _sx0, sy0, _sx1, _sy1 = self.smap.page_rect(st)
+                half = half_space(self.smap, st)
+                pos = round(_top_line(st) - (y - sy0) / half)
+                cy = sy0 + (_top_line(st) - pos) * half
+                r = self._points_to_view(st.page, (x - 1.3 * half, cy - half, x + 1.3 * half, cy + half))
+                if r is not None:
+                    hover = (r, pitch_name(step, alter, octave))
+        if hover != self._hover:
+            self._hover = hover
+            self.viewport().update()
+
+    def leaveEvent(self, ev):
+        if self._hover is not None:
+            self._hover = None
+            self.viewport().update()
+        super().leaveEvent(ev)
+
+    def _paint_hover(self):
+        r, name = self._hover
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(30, 110, 230)
+        p.setPen(QPen(color, 1.5))
+        color.setAlpha(90)
+        p.setBrush(color)
+        p.drawEllipse(r)
+        f = p.font()
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        box = QRectF(r.center().x() - fm.horizontalAdvance(name) / 2 - 4,
+                     r.top() - fm.height() - 6, fm.horizontalAdvance(name) + 8, fm.height() + 2)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 230))
+        p.drawRoundedRect(box, 3, 3)
+        p.setPen(QColor(20, 80, 180))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+        p.end()
 
     def keyPressEvent(self, ev):
         if ev.key() == Qt.Key.Key_Escape:

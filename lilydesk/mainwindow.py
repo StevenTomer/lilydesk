@@ -5,7 +5,7 @@ import os
 import re
 
 from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QKeySequence
+from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QIcon, QGuiApplication, QKeySequence
 from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QInputDialog, QLabel, QMainWindow,
                              QMessageBox, QPlainTextEdit, QSplitter, QToolBar, QVBoxLayout,
                              QWidget)
@@ -26,7 +26,7 @@ from .link import ScoreLink
 from .midi.ui import MidiControls
 from .render import RenderResult, RenderService, lilypond_version
 from .edit import staves as staves_mod
-from .score.scoremap import ITEM_TYPES, ScoreMap, half_space, window_around
+from .score.scoremap import ITEM_TYPES, ScoreMap, half_space, pitch_at, pitch_name, window_around
 from .score.scorepane import ScorePane
 
 
@@ -106,6 +106,12 @@ class MainWindow(QMainWindow):
                                  checkable=True, checked=True)
         self.act_entry.setToolTip("Clicking a note keeps the focus in the score, where\n"
                                   "a–g, 0–6, arrows, +/-, . edit like Denemo (Esc: back to Vim)")
+        self.act_enter = QAction("Enter notes", self, checkable=True)
+        self.act_enter.setToolTip("Enter notes: a click on a line or space of a staff puts that\n"
+                                  "note there, at the duration chosen (off: a click selects)\n"
+                                  "N in the score\n:Lily enternotes [on|off]")
+        self.act_enter.setIcon(QIcon.fromTheme("draw-freehand", QIcon.fromTheme("document-edit")))
+        self.act_enter.toggled.connect(self._enter_toggled)
         # The one shortcut: the editor can't receive Ctrl+Tab in a terminal
         # Vim anyway, and nothing in Vim uses it by default.
         self.act_switch = QAction("Switch between editor and score", self, triggered=self.switch_focus)
@@ -129,6 +135,8 @@ class MainWindow(QMainWindow):
         self.ops.before_op = self._before_op
         self.ops.after_op = self._after_op
         self.ops.register()
+        self.ops.entry_duration_chosen = lambda _d: self.act_enter.setChecked(True)
+        backend.register_command("enternotes", self._cmd_enternotes)
         self.midi = MidiControls(self)
         self.keypad = Keypad(self, render.lilypond)
         self.keypad.command.connect(self.run_op)
@@ -254,6 +262,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_sync)
         m.addAction(self.act_entry)
+        m.addAction(self.act_enter)
         m.addSeparator()
         self.keypad_menu = m.addMenu("Keypad")
         self._fill_keypad_menu()
@@ -293,6 +302,8 @@ class MainWindow(QMainWindow):
         self._scorebar_actions = []
         for a in self.midi.scorebar_actions():
             self.scorebar.addAction(a)
+        self.scorebar.addSeparator()
+        self.scorebar.addAction(self.act_enter)
         self.scorebar.addSeparator()
         for cid in self.SCOREBAR:
             if cid is None:
@@ -561,6 +572,9 @@ class MainWindow(QMainWindow):
         if name in self.midi.commands:       # not an edit: no undo step, no engraving
             self.midi.commands[name](rest.split())
             return
+        if name == "enternotes":
+            self._cmd_enternotes(rest.split())
+            return
         try:
             self.ops.run(line)
         except EditError:
@@ -745,16 +759,53 @@ class MainWindow(QMainWindow):
             before = [g for g in items if (g.book, g.page, smap.page_rect(g)[1]) < (st.book, st.page, sy0)]
             target = max(before or items, key=lambda g: g.moment)
         if target is not None:
+            if self.act_enter.isChecked():
+                if self._goto_grob(target, pane):
+                    self._enter_at(st, x, y, pane)
+                return
             self._on_grob_clicked(target, None, pane)
             return
-        self._goto_empty_staff(st, y, pane)
+        if self._goto_empty_staff(st, y, pane) and self.act_enter.isChecked():
+            self._enter_at(st, x, y, pane)
 
-    def _goto_empty_staff(self, st, y, pane):
+    def _enter_at(self, st, x, y, pane):
+        """Enter notes: the note on the line or space clicked, after the
+        cursor (which the click put after the note before that place)."""
+        step, alter, octave, key = pitch_at(pane.smap, st, x, y)
+        if not 0 <= key < 128:
+            return
+        self.run_op(f"keys {key}")
+        self.status.setText(f"Entered {pitch_name(step, alter, octave)}"
+                            f"{self.ops.entry_duration or ''}  (Enter notes: N or the button turns it off)")
+        pane.setFocus()
+
+    def _enter_toggled(self, on: bool):
+        for pane in (self.score, self.preview):
+            pane.enter_notes = on
+        self.status.setText("Enter notes: click a line or space of a staff to put a note there"
+                            if on else "Select: a click selects a note or puts the cursor there")
+
+    def _cmd_enternotes(self, args):
+        """:Lily enternotes [on|off] (no argument: switch)."""
+        if args and args[0] in ("on", "off"):
+            self.act_enter.setChecked(args[0] == "on")
+        else:
+            self.act_enter.toggle()
+
+    def _goto_empty_staff(self, st, y, pane) -> bool:
         """The end of the part that staff shows (the staves of the \\score
         in order; on a staff with two voices, the upper one for a click
         above the middle line)."""
         smap, text = pane.smap, self.backend.text()
-        order = sorted({g.staff for g in smap.grobs if g.type == "StaffSymbol" and g.staff is not None})
+        # The staves top to bottom where each is first drawn (LilyPond's
+        # staff numbers aren't in score order).
+        first = {}
+        for g in smap.grobs:
+            if g.type == "StaffSymbol" and g.staff is not None:
+                k = (g.book, g.page, smap.page_rect(g)[1])
+                if g.staff not in first or k < first[g.staff]:
+                    first[g.staff] = k
+        order = sorted(first, key=first.get)
         staves = staves_mod.staff_parts(text)
         try:
             parts = staves[order.index(st.staff)]
@@ -762,12 +813,12 @@ class MainWindow(QMainWindow):
             parts = []
         if not parts:
             self.status.setText("Can't tell which part that staff is: put the cursor in it in the editor")
-            return
+            return False
         _x0, sy0, _x1, sy1 = smap.page_rect(st)
         name = parts[0] if y <= (sy0 + sy1) / 2 or len(parts) == 1 else parts[-1]
         off = staves_mod.end_of(text, name)
         if off is None:
-            return
+            return False
         self.backend.set_cursor(*DocumentMirror(text).position(off))
         self.status.setText(f"In \\{name}: type a note (a–g) to start it")
         self.ctx_timer.start()
@@ -775,6 +826,7 @@ class MainWindow(QMainWindow):
             pane.setFocus()
         else:
             self.backend.focus()
+        return True
 
     def switch_focus(self):
         """Ctrl+Tab: from the editor to the score, and back."""

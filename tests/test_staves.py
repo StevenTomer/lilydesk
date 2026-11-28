@@ -43,5 +43,24 @@ class StavesTest(unittest.TestCase):
         self.assertRegex(left, r"\\clef bass\n  g4?\n}")
 
 
+    def test_a_duration_in_an_empty_part_is_for_the_next_notes(self):
+        # Not an edit of the empty bars (or anything outside the part).
+        t = le.new_score("piano", bars=8)
+        be = FakeBackend(t)
+        be.set_cursor(*DocumentMirror(t).position(sv.end_of(t, "right")))
+        ops = EditOps(be)
+        chosen = []
+        ops.entry_duration_chosen = chosen.append
+        ops.register()
+        ops.run("dur 4")
+        self.assertEqual(be.text(), t)
+        self.assertEqual(chosen, ["4"])
+        self.assertEqual(ops.entry_duration, "4")
+        with self.assertRaises(Exception):
+            ops.run("dot")
+        self.assertEqual(be.text(), t)
+        ops.run("keys 67")
+        self.assertRegex(be.text(), r"right = \\relative c'' \{\n  \\global\n  g4\n")
+
 if __name__ == "__main__":
     unittest.main()
