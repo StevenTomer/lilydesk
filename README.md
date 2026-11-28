@@ -120,7 +120,10 @@ in (e.g. the soprano's variable), and Ctrl+X / C / V cut, copy and paste
 music: copied notes go to the clipboard as text and paste after the note
 at the cursor sounding as they did, whatever the octave marks around them
 (`:Lily undo`, `redo`, `selectall`, `cut`, `copy`, `paste`). The left button never scrolls the
-score; the wheel and Page Up/Down do.
+score; the wheel and Page Up/Down do (Shift+wheel: left and right,
+Ctrl+wheel: zoom). A click on a staff away from any note puts the cursor
+after the note before that place, so the next note you type goes there;
+on a staff with no music yet, at the end of its part.
 
 | Command | Does |
 |---|---|
@@ -186,8 +189,10 @@ it starts, which LilyPond's own `showLastLength` doesn't.
 
 File ▸ New score… (`:Lily new`) starts a score from a template: melody,
 piano, voice and piano, choir (four staves or two), lead sheet, string
-quartet — with the title, composer, key, time, tempo and a number of bars
-of rests — or from one of **your** templates: File ▸ Save as a template…
+quartet — with the title, composer, key, time and tempo. The parts start
+empty (no rests to write over); a number of empty bars (`emptyBars`,
+invisible spacers beside each part) show the staves to click in, and the
+music grows past them — or from one of **your** templates: File ▸ Save as a template…
 keeps the file you're editing (e.g. a hymn laid out the way you like,
 with its includes) in ~/.local/share/lilydesk/templates, and a new score
 from it gets the new title and composer. Save it beside the files it

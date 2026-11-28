@@ -74,6 +74,7 @@ class ScorePane(qpageview.View):
     leave = pyqtSignal()                       # Esc: back to the editor
     noteDragged = pyqtSignal(object, int)      # NoteHead grob, scale steps (up > 0)
     rangeSelected = pyqtSignal(list, object)   # grobs inside a dragged box; the item nearest where it began
+    staffClicked = pyqtSignal(object, float, float)   # StaffSymbol, x, y (page points): a click on no object
 
     # The left button is for the music (clicks, dragging notes, selecting
     # with a box), never for scrolling: the wheel and Page Up/Down scroll.
@@ -247,6 +248,41 @@ class ScorePane(qpageview.View):
         r = page.mapToPage(1, 1).rect(norm)
         return QRectF(r).translated(QPointF(page.pos() + self.layoutPosition()))
 
+    def staff_at(self, viewport_pos):
+        """(StaffSymbol, x, y) for a point on or near a staff (within two
+        staff spaces of its lines), x and y in page points; else None."""
+        if not self.smap:
+            return None
+        _page, where = self._page_of(viewport_pos)
+        if not where:
+            return None
+        num, x, y = where
+        best, best_d = None, None
+        for st in self.smap.by_page.get((1, num), ()):
+            if st.type != "StaffSymbol":
+                continue
+            x0, y0, x1, y1 = self.smap.page_rect(st)
+            if not (x0 <= x <= x1):
+                continue
+            room = 4 * half_space(self.smap, st)
+            d = y0 - y if y < y0 else y - y1 if y > y1 else 0.0
+            if d <= room and (best_d is None or d < best_d):
+                best, best_d = st, d
+        return (best, x, y) if best is not None else None
+
+    def wheelEvent(self, ev):
+        # Shift+wheel: left and right (Ctrl+wheel zooms, the wheel scrolls).
+        mods = ev.modifiers()
+        if mods & Qt.KeyboardModifier.ShiftModifier and not mods & Qt.KeyboardModifier.ControlModifier:
+            d = ev.pixelDelta()
+            delta = (d.y() or d.x()) if not d.isNull() else \
+                (ev.angleDelta().y() or ev.angleDelta().x()) // 2
+            sb = self.horizontalScrollBar()
+            sb.setValue(sb.value() - delta)
+            ev.accept()
+            return
+        super().wheelEvent(ev)
+
     def _head_at(self, viewport_pos) -> Grob | None:
         if not self.smap:
             return None
@@ -329,6 +365,10 @@ class ScorePane(qpageview.View):
                 g = self.grob_at(ev.position().toPoint())
                 if g is not None:
                     self.grobClicked.emit(g, ev.modifiers())
+                else:
+                    hit = self.staff_at(ev.position().toPoint())
+                    if hit is not None:
+                        self.staffClicked.emit(*hit)
             return
         super().mouseReleaseEvent(ev)
 

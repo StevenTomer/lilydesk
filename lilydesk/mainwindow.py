@@ -21,9 +21,11 @@ from .edit.panels import LyricsPanel, NewScoreDialog, SettingsDialog, templates_
 from .edit.patternpad import NewPatternDialog, PatternPad
 from .edit import lilyedit
 from .editor.backend import EditorBackend
+from .document import DocumentMirror
 from .link import ScoreLink
 from .render import RenderResult, RenderService, lilypond_version
-from .score.scoremap import ScoreMap, window_around
+from .edit import staves as staves_mod
+from .score.scoremap import ITEM_TYPES, ScoreMap, half_space, window_around
 from .score.scorepane import ScorePane
 
 
@@ -160,6 +162,7 @@ class MainWindow(QMainWindow):
             pane.grobClicked.connect(lambda g, mods, p=pane: self._on_grob_clicked(g, mods, p))
             pane.noteDragged.connect(lambda g, steps, p=pane: self._on_note_dragged(g, steps, p))
             pane.rangeSelected.connect(lambda gs, anchor, p=pane: self._on_range_selected(gs, p, anchor))
+            pane.staffClicked.connect(lambda st, x, y, p=pane: self._on_staff_clicked(st, x, y, p))
         backend.register_command("entry", lambda _a: self.score.setFocus())
         self.lyrics = LyricsPanel(self.backend.text, self._apply_lyrics, self)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.lyrics)
@@ -695,6 +698,67 @@ class MainWindow(QMainWindow):
             self.open_lyrics()
             return
         pane.show_cursor([grob], scroll=False)
+        self.ctx_timer.start()
+        if self.act_entry.isChecked():
+            pane.setFocus()
+        else:
+            self.backend.focus()
+
+    def _on_staff_clicked(self, st, x, y, pane):
+        """A click on a staff, not on a note: the cursor goes after the note
+        or rest before that place in the staff (so a note typed next goes
+        there); in a staff with no music yet, to the end of its part."""
+        smap = pane.smap
+        if smap is None:
+            return
+        items = [g for g in smap.grobs if g.staff == st.staff and g.type in ITEM_TYPES
+                 and g.line is not None and g.moment is not None]
+        sx0, sy0, sx1, sy1 = smap.page_rect(st)
+        room = 6 * half_space(smap, st)
+
+        def on_this_system(g):
+            x0, y0, x1, y1 = smap.page_rect(g)
+            return (g.book, g.page) == (st.book, st.page) and sy0 - room <= (y0 + y1) / 2 <= sy1 + room \
+                and sx0 <= x0 <= sx1
+
+        here = [g for g in items if on_this_system(g)]
+        left = [g for g in here if smap.page_rect(g)[0] <= x]
+        target = None
+        if left:
+            target = max(left, key=lambda g: smap.page_rect(g)[0])
+        elif here:       # before this line's first note: after the one before it
+            first = min(here, key=lambda g: g.moment)
+            earlier = [g for g in items if g.moment < first.moment]
+            target = max(earlier, key=lambda g: g.moment) if earlier else first
+        elif items:      # a line with nothing in this staff: after its music so far
+            before = [g for g in items if (g.book, g.page, smap.page_rect(g)[1]) < (st.book, st.page, sy0)]
+            target = max(before or items, key=lambda g: g.moment)
+        if target is not None:
+            self._on_grob_clicked(target, None, pane)
+            return
+        self._goto_empty_staff(st, y, pane)
+
+    def _goto_empty_staff(self, st, y, pane):
+        """The end of the part that staff shows (the staves of the \\score
+        in order; on a staff with two voices, the upper one for a click
+        above the middle line)."""
+        smap, text = pane.smap, self.backend.text()
+        order = sorted({g.staff for g in smap.grobs if g.type == "StaffSymbol" and g.staff is not None})
+        staves = staves_mod.staff_parts(text)
+        try:
+            parts = staves[order.index(st.staff)]
+        except (ValueError, IndexError):
+            parts = []
+        if not parts:
+            self.status.setText("Can't tell which part that staff is: put the cursor in it in the editor")
+            return
+        _x0, sy0, _x1, sy1 = smap.page_rect(st)
+        name = parts[0] if y <= (sy0 + sy1) / 2 or len(parts) == 1 else parts[-1]
+        off = staves_mod.end_of(text, name)
+        if off is None:
+            return
+        self.backend.set_cursor(*DocumentMirror(text).position(off))
+        self.status.setText(f"In \\{name}: type a note (a–g) to start it")
         self.ctx_timer.start()
         if self.act_entry.isChecked():
             pane.setFocus()

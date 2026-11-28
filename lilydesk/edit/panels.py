@@ -269,8 +269,10 @@ class NewScoreDialog(QDialog):
         form.addRow("Time", self.time)
         self.tempo = QSpinBox(minimum=0, maximum=300, value=0, specialValueText="none")
         form.addRow("Tempo (quarter = )", self.tempo)
-        self.bars = QSpinBox(minimum=1, maximum=200, value=8)
-        form.addRow("Bars of rests", self.bars)
+        self.bars = QSpinBox(minimum=0, maximum=200, value=8, specialValueText="none")
+        self.bars.setToolTip("Empty bars to click in and write into (no rests: invisible "
+                             "spacers, \\emptyBars, that the music grows past)")
+        form.addRow("Empty bars", self.bars)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         form.addRow(self.hint)

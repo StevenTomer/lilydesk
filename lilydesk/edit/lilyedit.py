@@ -1623,11 +1623,16 @@ def _string(s):
 def new_score(template="melody", title="", composer="", tonic="c", mode="major",
               time="4/4", tempo=None, bars=4):
     """A new score: the parts of `template` as variables with a shared
-    `global` (key, time, tempo), each `bars` bars of rests to fill in."""
+    `global` (key, time, tempo), empty (no rests to write over). `bars`
+    empty bars (`emptyBars`, invisible spacers beside each part) show the
+    staves to click on; the music grows past them."""
     n, d = (int(x) for x in time.split("/"))
-    bar_rests = " ".join("r" + x for x in _durations_for(Fraction(n, d)))
-    rests = " |\n  ".join([bar_rests] * max(1, int(bars))) + ' \\bar "|."'
-    skips = " | ".join(" ".join("s" + x for x in _durations_for(Fraction(n, d))) for _ in range(max(1, int(bars))))
+    bars = max(0, int(bars))
+    bar = " ".join("s" + x for x in _durations_for(Fraction(n, d)))
+    one = bar if " " not in bar else "{ %s }" % bar
+    spacer = ("%s*%d" % (one, bars) if one.startswith("s") else
+              "\\repeat unfold %d %s" % (bars, one)) if bars else ""
+    skips = " | ".join([bar] * max(1, bars))
     out = ['\\version "2.26.0"', ""]
     head = []
     if title:
@@ -1640,17 +1645,23 @@ def new_score(template="melody", title="", composer="", tonic="c", mode="major",
     if tempo:
         out.append("  \\tempo 4 = %d" % int(tempo))
     out += ["}", ""]
+    if spacer:
+        out += ["% Empty bars to write in (the music grows past them; delete when done)",
+                "emptyBars = { %s }" % spacer, ""]
 
     def part(name, octave, clef=None):
         lines = ["%s = \\relative %s {" % (name, octave), "  \\global"]
         if clef:
             lines.append("  \\clef %s" % clef)
-        lines += ["  " + rests, "}", ""]
+        lines += ["  ", "}", ""]
         return lines
+
+    def music(var):
+        return "<< \\emptyBars \\%s >>" % var if spacer else "\\" + var
 
     def staff(var, instrument=None):
         w = ' \\with { instrumentName = %s }' % _string(instrument) if instrument else ""
-        return "    \\new Staff%s \\%s" % (w, var)
+        return "    \\new Staff%s %s" % (w, music(var))
 
     if template == "melody":
         out += part("melody", "c''")
@@ -1673,11 +1684,13 @@ def new_score(template="melody", title="", composer="", tonic="c", mode="major",
         out += part("soprano", "c''") + part("alto", "c'") + part("tenor", "c'") + part("bass", "c")
         body = ["    \\new ChoirStaff <<",
                 '      \\new Staff \\with { instrumentName = \\markup \\center-column { "Soprano" "Alto" } } <<',
+                ] + (["        \\emptyBars"] if spacer else []) + [
                 '        \\new Voice = "soprano" { \\voiceOne \\soprano }',
                 '        \\new Voice = "alto" { \\voiceTwo \\alto }',
                 "      >>",
                 '      \\new Staff \\with { instrumentName = \\markup \\center-column { "Tenor" "Bass" } } <<',
                 "        \\clef bass",
+                ] + (["        \\emptyBars"] if spacer else []) + [
                 '        \\new Voice = "tenor" { \\voiceOne \\tenor }',
                 '        \\new Voice = "bass" { \\voiceTwo \\bass }',
                 "      >>",

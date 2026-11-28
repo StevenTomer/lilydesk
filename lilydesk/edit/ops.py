@@ -127,6 +127,15 @@ class EditOps:
     def items(text: str):
         return le._items(text)
 
+    def _items_here(self, text: str, off: int) -> list:
+        """The items of the music the cursor is in (a part's variable, say),
+        up to it: a note typed in an empty part goes there, not after
+        another part's last note."""
+        lo, hi = _top_block(text, off)
+        if (lo, hi) == (0, len(text)):
+            lo = 0
+        return [x for x in self.items(text) if lo <= le._item_start(text, x[0]) <= off]
+
     def _item_at(self, text: str, off: int, items=None):
         """The item under (or, between items, just before) the offset."""
         items = items if items is not None else self.items(text)
@@ -466,7 +475,7 @@ class EditOps:
         letter, shift = self._parse_note(args)
         dur = args[1] if len(args) > 1 else self.entry_duration
         text, off, _m = self._text_and_cursor()
-        items = self.items(text)
+        items = self._items_here(text, off)
         if items:
             it = self._item_at(text, off, items)
             keys = self._nearest_keys(text, it.pos, letter, shift)
@@ -479,7 +488,7 @@ class EditOps:
     def op_rest(self, args):
         dur = args[0] if args else self.entry_duration
         text, off, _m = self._text_and_cursor()
-        items = self.items(text)
+        items = self._items_here(text, off)
         if items:
             it = self._item_at(text, off, items)
             new, start = le.insert(text, it.pos, [], dur, after=True)
