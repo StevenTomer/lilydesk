@@ -7,7 +7,7 @@ from lilydesk.link import ScoreLink
 
 class _G:
     def __init__(self, name, col):
-        self.name, self.line, self.char = name, 1, col
+        self.name, self.line, self.char, self.type = name, 1, col, "NoteHead"
 
 
 class _Map:

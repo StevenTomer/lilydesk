@@ -9,8 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from lilydesk.render import RenderService, find_lilypond  # noqa: E402
-from lilydesk.score.scoremap import (ScoreMap, name_after_steps, pitch_name,  # noqa: E402
-                                     staff_of, window_around)
+from lilydesk.score.scoremap import (ScoreMap, caret_line, name_after_steps,  # noqa: E402
+                                     pitch_name, staff_of, window_around)
 
 app = QApplication.instance() or QApplication([])
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "examples", "minuet.ly")
@@ -48,6 +48,18 @@ class EngraveTest(unittest.TestCase):
         self.assertEqual(name_after_steps(self.smap, fis, 1), "g'")
         self.assertEqual(name_after_steps(self.smap, fis, -1), "e'")
         self.assertEqual(name_after_steps(self.smap, fis, 7), "fis''")
+
+    def test_text_marks_are_in_the_map_and_the_caret_sits_on_a_staff(self):
+        text = '\\version "2.24.0"\n\\relative { \\tempo "Allegro" c\'4\\mf d_"rit." e f }\n'
+        res = engrave(text)
+        smap = ScoreMap.read(res.scoremap)
+        kinds = {g.type for g in smap.grobs if g.line}
+        self.assertTrue({"TextScript", "MetronomeMark", "DynamicText"} <= kinds)
+        head = next(g for g in smap.grobs if g.type == "NoteHead")
+        page, x, y0, y1 = caret_line(smap, head)
+        x0, _top, x1, _bottom = smap.page_rect(head)
+        self.assertGreater(x, x1)
+        self.assertGreater(y1 - y0, 4 * (x1 - x0) / 1.5)   # taller than the staff
 
     def test_pitch_name(self):
         self.assertEqual(pitch_name(2, -0.5, 0), "es'")

@@ -17,6 +17,7 @@ from typing import Callable
 from ..document import DocumentMirror
 from ..editor.backend import EditorBackend, Hunk
 from . import lilyedit as le
+from . import marks as mk
 
 NOTE_NAMES = "cdefgab"
 # Denemo's digits: 0 = whole note … 6 = 64th.
@@ -34,10 +35,11 @@ class EditError(Exception):
 @dataclass
 class Context:
     """What the cursor is on, for the context bar."""
-    kind: str                 # "note" | "chord" | "rest" | "none"
+    kind: str                 # "note" | "chord" | "rest" | "mark" | "none"
     selection: int = 0        # number of items selected
     marks: frozenset = frozenset()
     duration: str | None = None
+    mark: "mk.Mark | None" = None   # the mark the cursor is on (kind "mark")
 
 
 def map_through(hunks: list[Hunk], pos: int) -> int:
@@ -72,6 +74,9 @@ class EditOps:
             "key": self.op_key, "time": self.op_time, "clef": self.op_clef,
             "bar": self.op_bar, "tempo": self.op_tempo, "text": self.op_text,
             "transpose": self.op_transpose, "rel2abs": self.op_rel2abs,
+            "format": self.op_format, "indent": self.op_indent,
+            "markdir": self.op_markdir, "up": lambda a: self.op_markdir(["up"]),
+            "down": lambda a: self.op_markdir(["down"]),
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
             "header": self.op_header, "paper": self.op_paper, "staffsize": self.op_staffsize,
         }
@@ -185,10 +190,17 @@ class EditOps:
         except Exception:
             return Context("none")
         sel = self._selected(text, m, items)
+        mark = mk.mark_at(text, off)
+        if mark is not None and not sel:
+            return Context("mark", 0, frozenset(), None, mark)
         try:
             k = le._item_index(text, items, off)
         except ValueError:
-            return Context("none", len(sel or ()))
+            # Between items: the one before, which is what the ops act on.
+            before = [i for i, (it, _w, _c) in enumerate(items) if it.pos <= off]
+            if not before:
+                return Context("none", len(sel or ()))
+            k = before[-1]
         it, _written, current = items[k]
         src = text[it.pos:it.end]
         if text[it.pos] == ">" or src.startswith("<"):
@@ -202,6 +214,28 @@ class EditOps:
         except Exception:
             marks = frozenset()
         return Context(kind, len(sel or ()), marks, current)
+
+    def _mark_here(self, text: str, off: int, m: DocumentMirror) -> "mk.Mark | None":
+        """The mark under the cursor, unless there's a selection (that wins)."""
+        if self.backend.selection():
+            return None
+        return mk.mark_at(text, off)
+
+    def op_markdir(self, args):
+        """:Lily markdir up|down|auto — put the mark at the cursor above or
+        below the staff (or let LilyPond choose)."""
+        where = args[0] if args else "auto"
+        if where not in ("up", "down", "auto"):
+            raise EditError("e.g. :Lily markdir up (up, down or auto)")
+        text, off, m = self._text_and_cursor()
+        mark = mk.mark_at(text, off)
+        if mark is None:
+            raise EditError("the cursor isn't on a mark (a dynamic, articulation, text…)")
+        try:
+            new = mk.set_direction(text, mark, where)
+        except ValueError as e:
+            raise EditError(str(e)) from None
+        self.apply(text, new, cursor=mark.start)
 
     # -- entry --------------------------------------------------------------
     def _nearest_keys(self, text: str, pos: int, letter: str, octave_shift: int = 0) -> list[int]:
@@ -344,6 +378,11 @@ class EditOps:
 
     def op_delete(self, args):
         text, off, m = self._text_and_cursor()
+        mark = self._mark_here(text, off, m)
+        if mark is not None:   # just the mark, not its note
+            new, at = mk.remove(text, mark)
+            self.apply(text, new, cursor=max(0, min(at, len(new)) - (1 if at >= len(new) else 0)))
+            return
         sel = self._selected(text, m)
         if sel:
             new, _ = le.multi(text, sel, "delete")
@@ -360,7 +399,25 @@ class EditOps:
         if not args:
             raise EditError("which mark? e.g. :Lily mark staccato")
         what = args[0]
+        text, off, m = self._text_and_cursor()
+        mark = self._mark_here(text, off, m)
+        if mark is not None and mark.kind == "dynamic" and what in mk.DYNAMICS:
+            if what == mark.value:          # the same again: remove it
+                new, at = mk.remove(text, mark)
+            else:
+                new, at = mk.replace_value(text, mark, what), mark.start
+            self.apply(text, new, cursor=at)
+            return
+        if mark is not None:   # on a mark: toggle on the note it belongs to
+            self._on_owner(text, mark, lambda t, p: le.toggle(t, p, what))
+            return
         self._single_or_multi(lambda t, p: le.toggle(t, p, what), "toggle", what)
+
+    def _on_owner(self, text: str, mark, edit) -> None:
+        """Edit the note a mark is attached to (the item just before it)."""
+        it = self._item_at(text, mark.start)
+        new = edit(text, it.pos)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), mark.start))
 
     def _span(self, kind: str):
         text, off, m = self._text_and_cursor()
@@ -444,6 +501,13 @@ class EditOps:
             raise EditError('e.g. :Lily text "dolce" [below] [bold] [italic]')
         words, flags = args[0], set(args[1:])
         text, off, _m = self._text_and_cursor()
+        mark = self._mark_here(text, off, _m)
+        if mark is not None and mark.kind == "text":   # on a text mark: new words
+            new = mk.replace_value(text, mark, words)
+            if flags & {"above", "below"}:
+                new = mk.set_direction(new, mk.mark_at(new, mark.start), "up" if "above" in flags else "down")
+            self.apply(text, new, cursor=mark.start)
+            return
         it = self._item_at(text, off)
         new = le.add_text(text, it.pos, words, "below" not in flags, "bold" in flags, "italic" in flags)
         self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), it.pos))
@@ -462,6 +526,29 @@ class EditOps:
         text, off, _m = self._text_and_cursor()
         new = le.rel2abs(text)
         self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+
+    def _ly_edit(self, run, width: int = 2, tabs: bool = False):
+        """Run a python-ly whole-document edit; only the changed text is replaced."""
+        import ly.document
+        import ly.indent
+        text, off, _m = self._text_and_cursor()
+        doc = ly.document.Document(text)
+        ind = ly.indent.Indenter()
+        ind.indent_width = width
+        ind.indent_tabs = tabs
+        run(ly.document.Cursor(doc), ind)
+        new = doc.plaintext()
+        if new != text:
+            self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+
+    def op_format(self, args):
+        """:Lily format [width] — reformat like Frescobaldi (indent, spacing, braces)."""
+        import ly.reformat
+        self._ly_edit(lambda c, ind: ly.reformat.reformat(c, ind), int(args[0]) if args else 2)
+
+    def op_indent(self, args):
+        """:Lily indent [width] — re-indent the whole file."""
+        self._ly_edit(lambda c, ind: ind.indent(c), int(args[0]) if args else 2)
 
     # -- score settings ------------------------------------------------------
     def set_settings(self, values: dict) -> None:

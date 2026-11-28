@@ -22,4 +22,4 @@ build-backend = "setuptools.build_meta"
 include = ["lilydesk*"]
 
 [tool.setuptools.package-data]
-lilydesk = ["vim/*.vim", "lyfiles/*.ly", "edit/LILYEDIT_SOURCE"]
+lilydesk = ["vim/*.vim", "vim/lilypond-format/*/*.vim", "vim/lilypond-format/*/*/*.vim", "lyfiles/*.ly", "edit/LILYEDIT_SOURCE"]

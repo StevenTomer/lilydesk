@@ -14,6 +14,9 @@ if exists('g:lilydesk_lilypond_vim') && isdirectory(g:lilydesk_lilypond_vim)
   execute 'set runtimepath+=' . fnameescape(g:lilydesk_lilypond_vim)
 endif
 
+" The lilypond-format plugin (:LilyFormat, :LilyIndent, gq).
+execute 'set runtimepath+=' . fnameescape(expand('<sfile>:p:h') . '/lilypond-format')
+
 " 2. Source the user's vimrc. Lines that only gvim understands
 "    (guioptions) are commented out first so they cannot raise errors.
 let s:vimrc = get(g:, 'lilydesk_vimrc', '')
@@ -37,6 +40,11 @@ if !empty(s:vimrc) && filereadable(s:vimrc)
   let $MYVIMRC = s:vimrc
   execute 'source' fnameescape(s:tmp)
   call delete(s:tmp)
+endif
+
+" python-ly's ly, from lilydesk's own Python, unless the vimrc chose one.
+if !exists('g:lilypond_ly') && exists('g:lilydesk_ly')
+  let g:lilypond_ly = g:lilydesk_ly
 endif
 
 " 3. lilydesk integration (:Lily commands, events to the app).

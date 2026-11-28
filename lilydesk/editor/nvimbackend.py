@@ -9,11 +9,10 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QGuiApplication
 
 from ..document import DocumentMirror
-from .backend import Diagnostic, EditorBackend, Hunk
+from .backend import VIM_DIR, Diagnostic, EditorBackend, Hunk, ly_command
 from .nvimgrid import NvimGridWidget
-from .nvimrpc import NvimClient, find_nvim
+from .nvimrpc import NvimClient, NvimError, find_nvim
 
-VIM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vim")
 MUSIC_EXTENSIONS = (".ly", ".ily", ".lyi")
 
 
@@ -56,6 +55,7 @@ class NvimBackend(EditorBackend):
             self.client.call("nvim_set_var", "lilydesk_vimrc", vimrc)
         if lilypond_vim_dir:
             self.client.call("nvim_set_var", "lilydesk_lilypond_vim", lilypond_vim_dir)
+        self.client.call("nvim_set_var", "lilydesk_ly", ly_command())
         self.grid = NvimGridWidget(self.client)
         self.grid.attach()   # continues Neovim's startup (sources bootstrap.vim)
         # The file from the command line. Asynchronous: Neovim may be showing
@@ -74,9 +74,14 @@ class NvimBackend(EditorBackend):
 
     def _check_buffer(self, buf, name: str | None = None) -> None:
         buf = self._bufnr(buf)
-        if name is None:
-            name = self.client.call("nvim_buf_get_name", buf)
-        ft = self.client.call("nvim_get_option_value", "filetype", {"buf": buf})
+        try:
+            if name is None:
+                name = self.client.call("nvim_buf_get_name", buf)
+            ft = self.client.call("nvim_get_option_value", "filetype", {"buf": buf})
+        except NvimError:
+            # Gone already: netrw (:e on a directory) and some plugins make
+            # buffers that are wiped before we get to ask about them.
+            return
         is_music = ft == "lilypond" or name.lower().endswith(MUSIC_EXTENSIONS)
         if is_music and buf not in self.mirrors:
             self.mirrors[buf] = DocumentMirror("")

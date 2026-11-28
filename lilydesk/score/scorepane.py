@@ -1,14 +1,15 @@
 """The score view: qpageview with a MuPDF backend, clicks reported as grobs."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtWidgets import QRubberBand
 
 import qpageview
 from qpageview import highlight
 
 from .mupdfpage import MuPdfDocument
-from .scoremap import Grob, ScoreMap, half_space, name_after_steps, staff_of
+from .scoremap import SELECTABLE, Grob, ScoreMap, caret_line, half_space, name_after_steps, staff_of
 
 
 class _CursorHighlighter(highlight.Highlighter):
@@ -67,6 +68,11 @@ class ScorePane(qpageview.View):
     entryCommand = pyqtSignal(str)             # a :Lily command from a key
     leave = pyqtSignal()                       # Esc: back to the editor
     noteDragged = pyqtSignal(object, int)      # NoteHead grob, scale steps (up > 0)
+    rangeSelected = pyqtSignal(list)           # grobs inside a box dragged on the score
+
+    # The left button is for the music (clicks, dragging notes, selecting
+    # with a box), never for scrolling: the wheel and Page Up/Down scroll.
+    draggingEnabled = False
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -76,6 +82,8 @@ class ScorePane(qpageview.View):
         self._sel_hl = _SelectionHighlighter()
         self._press = None
         self._drag = None
+        self._band: QRubberBand | None = None
+        self._caret = None            # (anchor grob, after)
         self.drag_enabled = True
         self.viewport().setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -130,6 +138,40 @@ class ScorePane(qpageview.View):
         else:
             self.clearHighlight(self._cursor_hl)
 
+    def show_caret(self, caret: tuple[Grob, bool] | None, scroll: bool = False) -> None:
+        """The score cursor: where the text cursor is, as an insertion line."""
+        self._caret = caret
+        if scroll:
+            r = self._caret_rect()
+            if r is not None:
+                rect = r.toAlignedRect().adjusted(-40, -10, 40, 10)
+                self.ensureVisible(rect.translated(-self.layoutPosition()))
+        self.viewport().update()
+
+    def _caret_rect(self) -> QRectF | None:
+        if not self._caret or not self.smap:
+            return None
+        line = caret_line(self.smap, *self._caret)
+        if line is None:
+            return None
+        num, x, y0, y1 = line
+        return self._points_to_view(num, (x, y0, x, y1))
+
+    def grobs_in_view_rect(self, rect: QRectF) -> list[Grob]:
+        """Selectable grobs (with a source) whose boxes meet a viewport rectangle."""
+        out = []
+        if not self.smap:
+            return out
+        for (book, num), grobs in self.smap.by_page.items():
+            if book != 1:
+                continue
+            for g in grobs:
+                if g.type in SELECTABLE and g.line is not None:
+                    r = self.view_rect(g)
+                    if r is not None and r.intersects(rect):
+                        out.append(g)
+        return out
+
     def show_selection(self, grobs: list[Grob]) -> None:
         if grobs:
             self.highlight(self._areas(grobs), self._sel_hl)
@@ -168,11 +210,17 @@ class ScorePane(qpageview.View):
 
     def view_rect(self, g: Grob) -> QRectF | None:
         """A grob's box in viewport pixels."""
-        if not self.smap or g.page - 1 >= self.pageCount():
+        if not self.smap:
             return None
-        page = self.page(g.page)
+        return self._points_to_view(g.page, self.smap.page_rect(g))
+
+    def _points_to_view(self, num: int, rect) -> QRectF | None:
+        """(x0, y0, x1, y1) points on page num (1-based) -> viewport pixels."""
+        if num - 1 >= self.pageCount():
+            return None
+        page = self.page(num)
         size = page.pageSize()
-        x0, y0, x1, y1 = self._local(page, self.smap.page_rect(g))
+        x0, y0, x1, y1 = self._local(page, rect)
         norm = QRectF(x0 / size.width(), y0 / size.height(),
                       (x1 - x0) / size.width(), (y1 - y0) / size.height())
         r = page.mapToPage(1, 1).rect(norm)
@@ -203,6 +251,11 @@ class ScorePane(qpageview.View):
                               "steps": 0, "active": False}
                 ev.accept()
                 return
+            if self._band is None:
+                self._band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
+            self._band.setGeometry(QRect(self._press, QSize()))
+            ev.accept()
+            return
         super().mousePressEvent(ev)
 
     def mouseMoveEvent(self, ev):
@@ -217,6 +270,12 @@ class ScorePane(qpageview.View):
                 if steps != d["steps"]:
                     d["steps"] = steps
                     self.viewport().update()
+            return
+        if self._press is not None and ev.buttons() & Qt.MouseButton.LeftButton and self._band is not None:
+            pos = ev.position().toPoint()
+            if (pos - self._press).manhattanLength() >= 4:
+                self._band.setGeometry(QRect(self._press, pos).normalized())
+                self._band.show()
             return
         if not ev.buttons():
             over = self.drag_enabled and self._head_at(ev.position().toPoint()) is not None
@@ -234,17 +293,34 @@ class ScorePane(qpageview.View):
             elif not d["active"]:
                 self.grobClicked.emit(d["grob"], ev.modifiers())
             return
-        super().mouseReleaseEvent(ev)
         if ev.button() == Qt.MouseButton.LeftButton and self._press is not None:
-            moved = (ev.position().toPoint() - self._press).manhattanLength()
+            band = self._band is not None and self._band.isVisible()
+            rect = QRectF(self._band.geometry()) if band else None
+            if self._band is not None:
+                self._band.hide()
             self._press = None
-            if moved < 4:   # a click, not a drag-scroll
+            if band:          # a box: select what's in it
+                grobs = self.grobs_in_view_rect(rect)
+                if grobs:
+                    self.rangeSelected.emit(grobs)
+            else:             # a click
                 g = self.grob_at(ev.position().toPoint())
                 if g is not None:
                     self.grobClicked.emit(g, ev.modifiers())
+            return
+        super().mouseReleaseEvent(ev)
 
     def paintEvent(self, ev):
         super().paintEvent(ev)
+        r = self._caret_rect()
+        if r is not None:
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            focus = self.hasFocus()
+            p.setPen(QPen(QColor(30, 110, 230) if focus else QColor(30, 110, 230, 170),
+                          3.0 if focus else 2.0, cap=Qt.PenCapStyle.RoundCap))
+            p.drawLine(r.topLeft(), r.bottomLeft())
+            p.end()
         d = self._drag
         if not d or not d["active"] or not d["steps"]:
             return

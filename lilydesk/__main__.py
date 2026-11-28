@@ -21,8 +21,16 @@ def main():
         install_desktop(opts.editor)
         return
 
+    # PyQt6 aborts the process on an exception escaping a slot unless an
+    # excepthook is set: report it and keep the editor (and unsaved work) alive.
+    def excepthook(kind, value, tb):
+        import traceback
+        traceback.print_exception(kind, value, tb)
+    sys.excepthook = excepthook
+
     app = QApplication(sys.argv[:1])
     app.setApplicationName("lilydesk")
+    app.setOrganizationName("lilydesk")
 
     from .mainwindow import MainWindow
     from .render import RenderService, lilypond_vim_dir

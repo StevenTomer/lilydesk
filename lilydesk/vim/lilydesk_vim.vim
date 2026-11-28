@@ -6,6 +6,12 @@ if !exists('g:lilydesk_port') || !has('channel')
   finish
 endif
 
+" python-ly's ly (for :LilyFormat), from lilydesk's own Python, unless the
+" vimrc chose one.
+if !exists('g:lilypond_ly') && exists('g:lilydesk_ly')
+  let g:lilypond_ly = g:lilydesk_ly
+endif
+
 " The embedding terminal speaks SGR mouse reports.
 set ttymouse=sgr
 

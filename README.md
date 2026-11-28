@@ -7,9 +7,12 @@ vimrc, plugins and macros all work.
 Status: early. Working now: embedded Neovim (your `~/.vimrc` and plugins),
 engraving on save or after a pause, click a note to jump to it, cursor and
 visual selection highlighted in the score, LilyPond errors in the quickfix
-list (`:copen`) and as diagnostics, and WYSIWYG editing (below). Planned:
-MIDI playback and input, a Frescobaldi-style Qt editor and a Vim 9 terminal
-backend.
+list (`:copen`) and as diagnostics, WYSIWYG editing with a keypad (below),
+a Frescobaldi-style Qt editor and a Vim 9 terminal backend. Planned: MIDI
+playback and input.
+
+The menus (Edit, Engrave, View) have no Alt+letter keys, so every key still
+goes to Vim; everything in them is also a `:Lily` command.
 
 ## Real Vim 9
 
@@ -26,16 +29,54 @@ built with +clipboard), and Windows (needs pywinpty).
 `./lilydesk.sh --editor qt file.ly` uses a plain Qt editor instead of Vim:
 python-ly syntax colours, `\command` completion, auto-indent, wavy
 underlines on LilyPond errors, and the usual shortcuts (Ctrl+O/S/N, Ctrl+Z).
-Everything else — the linked score, the context bar, Denemo keys, drag,
+Everything else — the linked score, the keypad, Denemo keys, drag,
 preview, lyrics — works the same; `:Lily` commands are on Ctrl+K.
 
 ## WYSIWYG editing
 
 Every edit is a `:Lily` command acting on the note/chord/rest under the
 cursor, or on everything in the visual selection. Each is one undo step, so
-`u` undoes it and macros can record it. The context bar shows the buttons
-for what the cursor is on (each tooltip names its command) and re-engraves
-at once.
+`u` undoes it and macros can record it.
+
+### The keypad
+
+Pages of picture buttons (drawn with LilyPond's own music font) for note
+values, pitch, articulations, dynamics, lines, groups, bar lines and
+changes of clef, key, time and tempo; each tooltip names its `:Lily`
+command. Buttons dim when they don't apply to what the cursor is on, and
+light up for what is set (the note's value, its articulations).
+
+Each page is a dock window: by default Notes sits above Marks, with Lines
+and Score as tabs behind them. Drag a page by its title to dock it
+elsewhere or to float it on its own (double-click the title to float or
+re-dock); close the ones you don't use (View ▸ Keypad brings them back).
+Right-click a button to replace or remove it, or an empty slot to put a
+button there; View ▸ Keypad ▸ Customize keypad… arranges pages, rows,
+columns and button size, and can show the page that fits what the cursor
+is on. The layout is saved; View ▸ Reset the window layout and "Restore
+the default keypad" undo it.
+
+### Marks
+
+Click a dynamic, "rit.", a tempo or rehearsal mark, an articulation, a
+fingering, a slur, tie or hairpin in the score and the mark itself is
+selected (the status bar says what it is), not its note:
+
+- Delete removes just the mark;
+- another dynamic replaces it (`mf` → `f`; the same one again removes it);
+- ▲ ▼ ↕ (`:Lily up`, `:Lily down`, `:Lily markdir auto`) put it above or
+  below the staff, or let LilyPond decide;
+- ✎ (`:Lily text "a tempo"`) changes a text mark's words.
+
+The same works from Vim with the cursor on the mark (`\mf`, `^"rit."`).
+
+### The cursor in the score
+
+A blue line in the score shows where the editor's cursor is: just after the
+note it is on (where `:Lily note`, and typing a–g in the score, put the
+next note), and the note itself is boxed. Dragging a box on the score
+selects that music (visual mode in Vim). The left button never scrolls the
+score; the wheel and Page Up/Down do.
 
 | Command | Does |
 |---|---|
@@ -50,6 +91,8 @@ at once.
 | `tuplet 3/2`, `grace`, `ottava 1` | wrap the selection |
 | `key d major`, `time 3/4`, `clef bass`, `bar "|."`, `tempo 4=96`, `text "dolce"` | changes here |
 | `transpose c d`, `rel2abs` | the selection, or the whole file |
+| `format`, `indent` | reformat / re-indent the file (python-ly, like Frescobaldi) |
+| `up`, `down`, `markdir auto` | the mark at the cursor above / below / either |
 | `next`, `prev`, `delete`, `entry` | move, delete, focus the score for note entry |
 | `header title "…"`, `paper a4 [landscape]`, `staffsize 18` | score settings |
 | `settings`, `lyrics`, `preview auto\|always\|off` | open the forms; fast preview mode |
@@ -67,8 +110,9 @@ frame) until Esc. `a`–`g` insert a note after the cursor, Shift+letter
 adds it to the chord, Alt+letter changes the pitch; `0`–`6` set the
 duration (whole … 64th); `.` dot; `+`/`-` sharp/flat; `'`/`,` octave;
 ↑/↓ step (Ctrl: octave); ←/→ previous/next; Delete/Backspace delete; `r`
-rest; `~` tie; `(` `)` slur; `<` `>` hairpins. Turn off "Note entry in
-score" to have clicks put the focus back in Vim instead.
+rest; `~` tie; `(` `)` slur; `<` `>` hairpins. Turn off View ▸ "Keep the
+focus in the score after a click" to have clicks put the focus back in Vim
+instead.
 
 Drag a note head up or down to move it by scale steps (key-aware): a ghost
 note with its new name follows the mouse, Esc cancels. It is `:Lily step n`
@@ -93,6 +137,24 @@ only the bars around it (from the bar before to two bars after), shown in a
 strip above the score, then the whole score replaces it. `:Lily preview
 auto|always|off` changes this. The preview reprints the key signature where
 it starts, which LilyPond's own `showLastLength` doesn't.
+
+## Formatting: the lilypond-format Vim plugin
+
+lilydesk's Vims load `lilydesk/vim/lilypond-format`, which works on its own
+in any Vim 8+, gvim or Neovim too:
+
+- `:LilyFormat` reformats the file (indentation, spacing, a line per
+  closing brace) the way Frescobaldi's Reformat does;
+- `:[range]LilyIndent` re-indents lines, using the whole file for context;
+- `gq{motion}` re-indents those lines.
+
+It uses python-ly's `ly` command (`pip install python-ly`; Frescobaldi
+brings it too), following 'shiftwidth' and 'expandtab'. Options:
+`g:lilypond_ly` (the command, e.g. `['python3', '-m', 'ly']`),
+`g:lilypond_format_on_save`, `g:lilypond_format_gq`. With vim-plug, in
+your own gvim:
+
+    Plug 'StevenTomer/lilydesk', {'rtp': 'lilydesk/vim/lilypond-format'}
 
 ## Install on Linux
 

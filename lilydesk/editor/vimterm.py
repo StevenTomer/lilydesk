@@ -23,10 +23,9 @@ from PyQt6.QtNetwork import QHostAddress, QTcpServer, QTcpSocket
 from PyQt6.QtWidgets import QWidget
 
 from ..document import DocumentMirror
-from .backend import Diagnostic, EditorBackend, Hunk
+from .backend import FORMAT_PLUGIN_DIR, VIM_DIR, Diagnostic, EditorBackend, Hunk, ly_command, vim_list
 from .nvimgrid import DEFAULT_FONT
 
-VIM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vim")
 
 # xterm's palette for the 16 named colours pyte reports.
 _NAMED = {
@@ -413,8 +412,10 @@ class VimTermBackend(EditorBackend):
         self.server.newConnection.connect(self._accept)
         vim = vim or shutil.which("vim") or "vim"
         # LilyPond's own Vim files (syntax, indent), added before the vimrc runs.
-        rtp = (["--cmd", "set runtimepath+=" + lilypond_vim_dir.replace(" ", "\\ ")]
-               if lilypond_vim_dir else [])
+        rtp = []
+        for d in ([lilypond_vim_dir] if lilypond_vim_dir else []) + [FORMAT_PLUGIN_DIR]:
+            rtp += ["--cmd", "set runtimepath+=" + d.replace("\\", "\\\\").replace(" ", "\\ ").replace(",", "\\,")]
+        rtp += ["--cmd", f"let g:lilydesk_ly = {vim_list(ly_command())}"]
         argv = [vim, *(["-u", vimrc] if vimrc else []), *(extra_args or []), *rtp,
                 "--cmd", f"let g:lilydesk_port = {self.server.serverPort()}"
                               f" | let g:lilydesk_token = '{self.token}'",

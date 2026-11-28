@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QAction
+from PyQt6.QtCore import QSettings, Qt, QTimer
+from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
                              QSplitter, QToolBar, QVBoxLayout, QWidget)
 
@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
 # longer than this (AndroLily's fast preview).
 PREVIEW_THRESHOLD_S = 1.5
 
-from .edit.contextbar import ContextBar
+from .edit.keypad import Keypad
 from .edit.ops import EditError, EditOps
 from .edit.panels import LyricsPanel, SettingsDialog
 from .edit import lilyedit
@@ -73,49 +73,55 @@ class MainWindow(QMainWindow):
         self.status = QLabel()
         self.statusBar().addWidget(self.status, 1)
 
-        # No keyboard shortcuts on purpose: every key belongs to Vim.
-        # Actions are also :Lily commands, so they can be mapped in a vimrc.
-        tb = QToolBar("Main")
-        tb.setObjectName("main")
-        tb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.addToolBar(tb)
+        # No keyboard shortcuts (and no Alt+letter menu keys) on purpose:
+        # every key belongs to Vim. Actions are also :Lily commands, so they
+        # can be mapped in a vimrc.
         self.act_render = QAction("Engrave", self, triggered=self.render_now)
-        self.act_auto = QAction("Auto-engrave", self, checkable=True, checked=True)
-        self.act_sync = QAction("Sync cursor", self, checkable=True, checked=True)
+        self.act_render.setToolTip("Engrave now\n:Lily engrave")
+        self.act_auto = QAction("Engrave while editing", self, checkable=True, checked=True)
+        self.act_auto.setToolTip("Engrave a moment after each change\n:Lily auto")
+        self.act_sync = QAction("Show the cursor in the score", self, checkable=True, checked=True)
+        self.act_sync.setToolTip(":Lily sync")
         self.act_log = self.log_dock.toggleViewAction()
-        self.act_entry = QAction("Note entry in score", self, checkable=True, checked=True)
+        self.act_log.setText("LilyPond log")
+        self.act_entry = QAction("Keep the focus in the score after a click", self,
+                                 checkable=True, checked=True)
         self.act_entry.setToolTip("Clicking a note keeps the focus in the score, where\n"
                                   "a–g, 0–6, arrows, +/-, . edit like Denemo (Esc: back to Vim)")
         self.act_settings = QAction("Score settings…", self, triggered=self.open_settings)
         self.act_settings.setToolTip("Title, composer…, paper and staff size\n:Lily settings")
-        for a in (self.act_render, self.act_auto, self.act_sync, self.act_entry, self.act_settings, self.act_log):
-            tb.addAction(a)
+        tb = QToolBar("Engrave")
+        tb.setObjectName("main")
+        tb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        tb.addAction(self.act_render)
+        self.addToolBar(tb)
         for w in tb.findChildren(type(tb.widgetForAction(self.act_render))):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.toolbar = tb
 
         # WYSIWYG editing: :Lily commands, the context bar, score keys.
         self.ops = EditOps(backend, self._flash)
         self.ops.before_op = self._before_op
         self.ops.after_op = self._after_op
         self.ops.register()
-        self.ctxbar = ContextBar(self)
-        self.addToolBarBreak()
-        self.addToolBar(self.ctxbar)
-        self.ctxbar.command.connect(self.run_op)
+        self.keypad = Keypad(self, render.lilypond)
+        self.keypad.command.connect(self.run_op)
+        self.context_label = QLabel()
+        self.statusBar().addPermanentWidget(self.context_label)
         for pane in (self.score, self.preview):
             pane.entryCommand.connect(self.run_op)
             pane.leave.connect(self.backend.focus)
             pane.grobClicked.connect(lambda g, mods, p=pane: self._on_grob_clicked(g, mods, p))
             pane.noteDragged.connect(lambda g, steps, p=pane: self._on_note_dragged(g, steps, p))
+            pane.rangeSelected.connect(lambda gs, p=pane: self._on_range_selected(gs, p))
         backend.register_command("entry", lambda _a: self.score.setFocus())
         self.lyrics = LyricsPanel(self.backend.text, self._apply_lyrics, self)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.lyrics)
         self.tabifyDockWidget(self.log_dock, self.lyrics)
         self.lyrics.hide()
-        act_lyrics = self.lyrics.toggleViewAction()
-        act_lyrics.setText("Lyrics")
-        act_lyrics.setToolTip("The lyrics of the melody at the cursor, as plain text\n:Lily lyrics")
-        tb.insertAction(self.act_log, act_lyrics)
+        self.act_lyrics = self.lyrics.toggleViewAction()
+        self.act_lyrics.setText("Lyrics")
+        self.act_lyrics.setToolTip("The lyrics of the melody at the cursor, as plain text\n:Lily lyrics")
         # From Vim: run after the command returns, so Vim isn't held while a form is open.
         backend.register_command("settings", lambda _a: QTimer.singleShot(0, self.open_settings))
         backend.register_command("lyrics", lambda _a: QTimer.singleShot(0, self.open_lyrics))
@@ -141,13 +147,88 @@ class MainWindow(QMainWindow):
             "Engraving the whole score…" if self.preview_box.isVisible() else "Engraving…"))
         render.finished.connect(self._on_rendered)
         self.preview_render.finished.connect(self._on_preview)
-        # An editor that owns menus and shortcuts (the Qt editor; Vim has none).
-        if getattr(backend, "actions", None):
-            menu = self.menuBar().addMenu("&File")
-            for a in backend.actions:
-                menu.addAction(a)
+        self._build_menus()
         self.resize(1500, 950)
+        self._restore_layout()
         QTimer.singleShot(0, self._initial)
+
+    # -- menus and layout -----------------------------------------------------------
+    def _build_menus(self):
+        mb = self.menuBar()
+        # An editor that owns file actions (the Qt editor; in Vim it's :e, :w).
+        if getattr(self.backend, "actions", None):
+            m = mb.addMenu("File")
+            for a in self.backend.actions:
+                m.addAction(a)
+
+        m = mb.addMenu("Edit")
+        for text, line in (("Reformat the file", "format"), ("Re-indent the file", "indent"),
+                           ("Relative to absolute pitches", "rel2abs")):
+            a = m.addAction(text, lambda line=line: self.run_op(line))
+            a.setToolTip(f":Lily {line}")
+        m.addAction("Transpose…", lambda: self.keypad.run(self.keypad.commands["transpose"]))
+        m.addSeparator()
+        m.addAction(self.act_settings)
+        m.addAction(self.act_lyrics)
+
+        m = mb.addMenu("Engrave")
+        m.addAction(self.act_render)
+        m.addAction(self.act_auto)
+        sub = m.addMenu("Quick preview of the bars being edited")
+        group = QActionGroup(self)
+        for mode, text in (("auto", "When engraving is slow"), ("always", "Always"), ("off", "Never")):
+            a = sub.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(self.preview_mode == mode)
+            a.setToolTip(f":Lily preview {mode}")
+            a.triggered.connect(lambda _c=False, mode=mode: self._cmd_preview([mode]))
+            group.addAction(a)
+        self._preview_actions = {a.toolTip().split()[-1]: a for a in group.actions()}
+        m.addSeparator()
+        m.addAction(self.act_log)
+
+        m = mb.addMenu("View")
+        m.addAction(self.act_sync)
+        m.addAction(self.act_entry)
+        m.addSeparator()
+        self.keypad_menu = m.addMenu("Keypad")
+        self._fill_keypad_menu()
+        self.keypad.changed.connect(self._fill_keypad_menu)
+        tba = self.toolbar.toggleViewAction()
+        tba.setText("Engrave button")
+        m.addAction(tba)
+        m.addSeparator()
+        m.addAction("Reset the window layout", self._reset_layout)
+        for menu in mb.findChildren(type(m)):
+            menu.setToolTipsVisible(True)
+
+    def _fill_keypad_menu(self):
+        m = self.keypad_menu
+        m.clear()
+        for a in self.keypad.toggle_actions():
+            m.addAction(a)
+        m.addSeparator()
+        m.addAction("Customize keypad…", self.keypad.customize)
+        m.addAction("Restore the default keypad", self.keypad.reset)
+
+    def _restore_layout(self):
+        st = QSettings()
+        self._default_state = self.saveState()
+        geom = st.value("window/geometry")
+        if geom is not None:
+            self.restoreGeometry(geom)
+        state = st.value("window/state")
+        if state is not None:
+            self.restoreState(state)
+
+    def _reset_layout(self):
+        self.restoreState(self._default_state)
+        QSettings().remove("window/state")
+
+    def _save_layout(self):
+        st = QSettings()
+        st.setValue("window/geometry", self.saveGeometry())
+        st.setValue("window/state", self.saveState())
 
     def _initial(self):
         w = self.split.width()
@@ -186,6 +267,9 @@ class MainWindow(QMainWindow):
         if not args or args[0] not in ("auto", "always", "off"):
             raise ValueError(f"preview is {self.preview_mode}; :Lily preview auto|always|off")
         self.preview_mode = args[0]
+        a = getattr(self, "_preview_actions", {}).get(args[0])
+        if a is not None:
+            a.setChecked(True)
 
     def render_now(self, preview: bool = True):
         """Engrave the buffer. For a slow score, first only the bars around
@@ -302,9 +386,28 @@ class MainWindow(QMainWindow):
         if self.mirror is None:
             return
         try:
-            self.ctxbar.update_context(self.ops.context())
+            ctx = self.ops.context()
+            self.keypad.update_context(ctx)
+            self.context_label.setText(self._describe(ctx))
         except Exception as e:  # never let the bar break editing
             self._flash(f"context: {e}")
+
+    @staticmethod
+    def _describe(ctx) -> str:
+        if ctx.selection >= 2:
+            return f"{ctx.selection} selected"
+        if ctx.kind == "mark" and ctx.mark is not None:
+            mk = ctx.mark
+            names = {"text": "text", "dynamic": "dynamic", "articulation": "articulation",
+                     "hairpin": "hairpin", "tempo": "tempo", "rehearsal": "rehearsal mark",
+                     "fingering": "fingering", "slur": "slur", "phrasing": "phrasing slur",
+                     "tie": "tie", "spanner": "spanner", "ottava": "ottava"}
+            where = {"^": " (above)", "_": " (below)"}.get(mk.direction, "")
+            value = f" “{mk.value}”" if mk.value and mk.kind in ("text", "tempo") else \
+                (f" {mk.value}" if mk.value else "")
+            return f"{names.get(mk.kind, mk.kind).capitalize()}{value}{where}"
+        return {"note": "Note", "chord": "Chord", "rest": "Rest"}.get(ctx.kind, "") + \
+            (f" {ctx.duration}" if ctx.duration and ctx.kind != "none" else "")
 
     def _on_rendered(self, res: RenderResult):
         buf = self._rendering_buf
@@ -343,7 +446,9 @@ class MainWindow(QMainWindow):
         for pane, link in ((self.score, self.links.get(self.buf)), (self.preview, self.preview_link)):
             if link is None:
                 continue
-            pane.show_cursor(link.grobs_at(m, line, col), scroll=scroll)
+            on = link.grobs_at(m, line, col)
+            pane.show_cursor(on, scroll=scroll)
+            pane.show_caret(link.caret(m, line, col), scroll=scroll and not on)
             pane.show_selection(link.grobs_in(m, *sel) if sel else [])
 
     def _link_for(self, pane):
@@ -374,6 +479,23 @@ class MainWindow(QMainWindow):
         else:
             self.backend.focus()
 
+    def _on_range_selected(self, grobs, pane):
+        """A box dragged on the score: select that music in the editor."""
+        link, m = self._link_for(pane), self.mirror
+        if not link or not m:
+            return
+        spans = link.spans(grobs, m)
+        if not spans:
+            return
+        lo = min(a for a, _b in spans)
+        hi = max(b for _a, b in spans)
+        self.backend.set_selection(m.position(lo), m.position(max(lo, hi - 1)))
+        self.ctx_timer.start()
+        if self.act_entry.isChecked():
+            pane.setFocus()
+        else:
+            self.backend.focus()
+
     def _on_note_dragged(self, grob, steps, pane):
         """A note head dragged up or down: that many scale steps (key-aware)."""
         if self._goto_grob(grob, pane):
@@ -389,6 +511,7 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_editor_gone", False) and not self.backend.request_close():
             ev.ignore()
             return
+        self._save_layout()
         self.render.cancel()
         self.preview_render.cancel()
         super().closeEvent(ev)

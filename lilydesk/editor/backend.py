@@ -106,3 +106,27 @@ class EditorBackend(ABC):
     def _emit_cursor(self, line: int, col: int) -> None:
         for f in self.on_cursor:
             f(line, col)
+
+
+# -- shared by the Vim backends -------------------------------------------------
+import os as _os
+import sys as _sys
+
+VIM_DIR = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "vim")
+# The lilypond-format Vim plugin (:LilyFormat, :LilyIndent, gq), which also
+# works on its own in any Vim.
+FORMAT_PLUGIN_DIR = _os.path.join(VIM_DIR, "lilypond-format")
+
+
+def ly_command() -> list[str]:
+    """python-ly's `ly`, from the Python lilydesk runs in (always present)."""
+    return [_sys.executable, "-m", "ly"]
+
+
+def vim_string(s: str) -> str:
+    """A Vim single-quoted string literal (no backslash escapes: Windows paths)."""
+    return "'" + s.replace("'", "''") + "'"
+
+
+def vim_list(items: list[str]) -> str:
+    return "[" + ", ".join(vim_string(i) for i in items) + "]"

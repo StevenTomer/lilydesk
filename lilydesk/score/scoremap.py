@@ -11,15 +11,22 @@ import os
 from dataclasses import dataclass
 from fractions import Fraction
 
-SELECTABLE = ("NoteHead", "Rest", "MultiMeasureRest", "Accidental", "Script",
-              "DynamicText", "Hairpin", "Slur", "PhrasingSlur", "Tie", "Clef",
+# Marks: what a click selects by itself (not its note).
+MARK_TYPES = ("Script", "DynamicText", "Hairpin", "Slur", "PhrasingSlur", "Tie",
+              "TextScript", "MetronomeMark", "RehearsalMark", "TextSpanner",
+              "DynamicTextSpanner", "TrillSpanner", "Fingering", "BreathingSign",
+              "SustainPedal", "OttavaBracket")
+SELECTABLE = ("NoteHead", "Rest", "MultiMeasureRest", "Accidental", "Clef",
               "KeySignature", "TimeSignature", "LyricText", "ChordName", "BarLine",
-              "Dots", "Stem", "Beam")
+              "Dots", "Stem", "Beam", "TupletNumber") + MARK_TYPES
 # When boxes overlap, prefer the more specific object.
 _PRIORITY = {t: i for i, t in enumerate(
-    ("NoteHead", "Rest", "Accidental", "Dots", "Script", "DynamicText", "LyricText",
-     "ChordName", "MultiMeasureRest", "Clef", "KeySignature", "TimeSignature",
-     "Tie", "Slur", "PhrasingSlur", "Hairpin", "Stem", "Beam", "BarLine"))}
+    ("NoteHead", "Rest", "Accidental", "Dots", "Script", "Fingering", "DynamicText",
+     "TextScript", "LyricText", "ChordName", "MetronomeMark", "RehearsalMark",
+     "BreathingSign", "MultiMeasureRest", "Clef", "KeySignature", "TimeSignature",
+     "TupletNumber", "Tie", "Slur", "PhrasingSlur", "Hairpin", "DynamicTextSpanner",
+     "TextSpanner", "TrillSpanner", "SustainPedal", "OttavaBracket", "Stem", "Beam",
+     "BarLine"))}
 
 
 @dataclass
@@ -199,3 +206,40 @@ def window_around(smap: ScoreMap, moment: Fraction, before: int = 1,
     start = bars[max(0, i - before)]
     end = bars[i + 1 + after] if i + 1 + after < len(bars) else OPEN_END
     return start, end
+
+
+# -- the score cursor -----------------------------------------------------------
+
+ITEM_TYPES = ("NoteHead", "Rest", "MultiMeasureRest")
+
+
+def caret_line(smap: ScoreMap, anchor: Grob, after: bool = True):
+    """Where the score's insertion cursor goes for an item: (page, x, y0, y1)
+    in page points — a vertical line across the item's staff, just after it
+    (between it and the next item on that staff) or, after=False, just
+    before it. None without a staff to put it on."""
+    st = staff_of(smap, anchor)
+    if st is None:
+        return None
+    sx0, sy0, sx1, sy1 = smap.page_rect(st)
+    space = _staff_space(st) * smap.k
+    # The item: every head (a chord), rest and dot of its moment on its staff.
+    group = [g for g in smap.by_page.get((anchor.book, anchor.page), ())
+             if g.type in ITEM_TYPES + ("Dots",) and g.moment == anchor.moment
+             and g.staff == anchor.staff and staff_of(smap, g) is st]
+    rects = [smap.page_rect(g) for g in group] or [smap.page_rect(anchor)]
+    x0 = min(r[0] for r in rects)
+    x1 = max(r[2] for r in rects)
+    if after:
+        nxt = [smap.page_rect(g)[0] for g in smap.by_page.get((anchor.book, anchor.page), ())
+               if g.type in ITEM_TYPES and g.staff == anchor.staff
+               and g.moment is not None and anchor.moment is not None and g.moment > anchor.moment
+               and staff_of(smap, g) is st]
+        nxt = [x for x in nxt if x > x1]
+        if nxt and min(nxt) - x1 < 8 * space:
+            x = (x1 + min(nxt)) / 2
+        else:
+            x = min(x1 + 0.8 * space, sx1)
+    else:
+        x = max(x0 - 0.8 * space, sx0)
+    return anchor.page, x, sy0 - space, sy1 + space
