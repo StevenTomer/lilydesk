@@ -62,5 +62,20 @@ class StavesTest(unittest.TestCase):
         ops.run("keys 67")
         self.assertRegex(be.text(), r"right = \\relative c'' \{\n  \\global\n  g4\n")
 
+    def test_while_entering_a_duration_is_for_the_next_note(self):
+        t = le.new_score("piano", bars=2).replace(
+            "right = \\relative c'' {\n  \\global\n  \n}",
+            "right = \\relative c'' {\n  \\global\n  g4 a b c\n}")
+        be = FakeBackend(t)
+        be.set_cursor(*DocumentMirror(t).position(t.index("c\n}")))
+        ops = EditOps(be)
+        ops.entering = lambda: True
+        ops.register()
+        ops.run("dur 2")
+        self.assertEqual(be.text(), t)
+        ops.run("dot")
+        ops.run("keys 74")
+        self.assertIn("g4 a b c d2.", be.text())
+
 if __name__ == "__main__":
     unittest.main()

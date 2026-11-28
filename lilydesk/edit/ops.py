@@ -63,6 +63,9 @@ class EditOps:
         # Called when a duration was chosen with no note to change (an empty
         # part): it is for the notes entered next.
         self.entry_duration_chosen: Callable[[str], None] = lambda d: None
+        # True while the score is entering notes (Enter notes): a duration
+        # chosen then is for the next note, not the one just entered.
+        self.entering: Callable[[], bool] = lambda: False
         # The system clipboard (the app connects Qt's): copied music goes
         # there as text; pasting it back keeps every pitch.
         self.clipboard_get: Callable[[], str] = lambda: ""
@@ -576,14 +579,21 @@ class EditOps:
         self.entry_duration = d
         text, off, m = self._text_and_cursor()
         lo, hi = _top_block(text, off)
-        if not self._selected(text, m) and \
-                not any(lo <= le._item_start(text, x[0]) < hi for x in self.items(text)):
+        if not self._selected(text, m) and (self.entering() or
+                not any(lo <= le._item_start(text, x[0]) < hi for x in self.items(text))):
             self.notify(f"New notes: {d}")
             self.entry_duration_chosen(d)
             return
         self._single_or_multi(lambda t, p: le.set_duration(t, p, d), "duration", d)
 
     def op_dot(self, args):
+        if self.entering():
+            text, _off, m = self._text_and_cursor()
+            if not self._selected(text, m):
+                d = self.entry_duration or "4"
+                self.entry_duration = d[:-1] if d.endswith(".") else d + "."
+                self.notify(f"New notes: {self.entry_duration}")
+                return
         def single(t, p):
             items = self.items(t)
             _it, _w, current = items[le._item_index(t, items, p)]

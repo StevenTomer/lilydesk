@@ -125,13 +125,18 @@ Ctrl+wheel: zoom). A click on a staff away from any note puts the cursor
 after the note before that place, so the next note you type goes there;
 on a staff with no music yet, at the end of its part.
 
-**Enter notes** (the pen button on the edit bar, View ▸ Enter notes, N in
-the score, `:Lily enternotes [on|off]`): a click on a line or space of a
-staff puts that note there, after the note before the place clicked, at
-the duration chosen and with the key signature's sharps or flats (a ghost
-note under the mouse shows which). A click on a note still selects it.
-Choosing a duration in a part with no notes yet only sets it for the
-notes to come, and turns Enter notes on. Off, a click selects.
+Two buttons on the edit bar choose what a click in the score does (N in
+the score switches, `:Lily enternotes on|off`):
+
+- **Select** (the arrow): a click selects a note or puts the cursor there.
+- **Enter notes** (the note with +): a click on a line or space of a staff
+  puts that note there, after the note before the place clicked, with the
+  key signature's sharps or flats (a ghost note under the mouse shows
+  which). A note value (or the dot) chosen now is for the next note, not
+  the one just entered. A click on a note still selects it.
+
+Choosing a note value in a part with no notes yet sets it for the notes to
+come and switches to Enter notes.
 
 | Command | Does |
 |---|---|

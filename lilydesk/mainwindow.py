@@ -30,6 +30,43 @@ from .score.scoremap import ITEM_TYPES, ScoreMap, half_space, pitch_at, pitch_na
 from .score.scorepane import ScorePane
 
 
+
+def _mode_icon(kind: str, palette) -> QIcon:
+    """The Select (a mouse pointer) and Enter notes (a note and a +) buttons'
+    icons, in the text colour."""
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QBrush, QPainter, QPen, QPixmap, QPolygonF
+    icon = QIcon()
+    for size in (16, 22, 32, 48):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(size / 24, size / 24)
+        fg = palette.windowText().color()
+        if kind == "select":
+            arrow = QPolygonF([QPointF(*xy) for xy in
+                               ((6, 2.5), (6, 19.5), (10, 15.5), (13, 22), (16, 20.6), (13.2, 14.3), (18.5, 14.3))])
+            p.setPen(QPen(fg, 1.4))
+            p.setBrush(QBrush(palette.base().color()))
+            p.drawPolygon(arrow)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(fg))
+            p.save()
+            p.translate(7.5, 18.5)
+            p.rotate(-22)
+            p.drawEllipse(QPointF(0, 0), 4.2, 3.0)
+            p.restore()
+            p.setPen(QPen(fg, 1.6))
+            p.drawLine(QPointF(11.3, 17.6), QPointF(11.3, 3))
+            p.setPen(QPen(fg, 2.0))
+            p.drawLine(QPointF(15.5, 7), QPointF(22.5, 7))
+            p.drawLine(QPointF(19, 3.5), QPointF(19, 10.5))
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
 class MainWindow(QMainWindow):
     def __init__(self, backend: EditorBackend, render: RenderService):
         super().__init__()
@@ -106,11 +143,19 @@ class MainWindow(QMainWindow):
                                  checkable=True, checked=True)
         self.act_entry.setToolTip("Clicking a note keeps the focus in the score, where\n"
                                   "a–g, 0–6, arrows, +/-, . edit like Denemo (Esc: back to Vim)")
-        self.act_enter = QAction("Enter notes", self, checkable=True)
+        # Two modes for clicks in the score, like radio buttons.
+        self.act_select = QAction(_mode_icon("select", self.palette()), "Select", self, checkable=True,
+                                  checked=True)
+        self.act_select.setToolTip("Select: a click selects a note or puts the cursor there\n"
+                                   "N in the score switches\n:Lily enternotes off")
+        self.act_enter = QAction(_mode_icon("enter", self.palette()), "Enter notes", self, checkable=True)
         self.act_enter.setToolTip("Enter notes: a click on a line or space of a staff puts that\n"
-                                  "note there, at the duration chosen (off: a click selects)\n"
-                                  "N in the score\n:Lily enternotes [on|off]")
-        self.act_enter.setIcon(QIcon.fromTheme("draw-freehand", QIcon.fromTheme("document-edit")))
+                                  "note there; a note value chosen is for the next note\n"
+                                  "N in the score switches\n:Lily enternotes on")
+        self.mode_group = QActionGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_group.addAction(self.act_select)
+        self.mode_group.addAction(self.act_enter)
         self.act_enter.toggled.connect(self._enter_toggled)
         # The one shortcut: the editor can't receive Ctrl+Tab in a terminal
         # Vim anyway, and nothing in Vim uses it by default.
@@ -136,6 +181,7 @@ class MainWindow(QMainWindow):
         self.ops.after_op = self._after_op
         self.ops.register()
         self.ops.entry_duration_chosen = lambda _d: self.act_enter.setChecked(True)
+        self.ops.entering = self.act_enter.isChecked
         backend.register_command("enternotes", self._cmd_enternotes)
         self.midi = MidiControls(self)
         self.keypad = Keypad(self, render.lilypond)
@@ -262,6 +308,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_sync)
         m.addAction(self.act_entry)
+        m.addAction(self.act_select)
         m.addAction(self.act_enter)
         m.addSeparator()
         self.keypad_menu = m.addMenu("Keypad")
@@ -303,6 +350,7 @@ class MainWindow(QMainWindow):
         for a in self.midi.scorebar_actions():
             self.scorebar.addAction(a)
         self.scorebar.addSeparator()
+        self.scorebar.addAction(self.act_select)
         self.scorebar.addAction(self.act_enter)
         self.scorebar.addSeparator()
         for cid in self.SCOREBAR:
@@ -776,7 +824,7 @@ class MainWindow(QMainWindow):
             return
         self.run_op(f"keys {key}")
         self.status.setText(f"Entered {pitch_name(step, alter, octave)}"
-                            f"{self.ops.entry_duration or ''}  (Enter notes: N or the button turns it off)")
+                            f"{self.ops.entry_duration or ''}  (Select: N or the arrow button)")
         pane.setFocus()
 
     def _enter_toggled(self, on: bool):
@@ -787,10 +835,8 @@ class MainWindow(QMainWindow):
 
     def _cmd_enternotes(self, args):
         """:Lily enternotes [on|off] (no argument: switch)."""
-        if args and args[0] in ("on", "off"):
-            self.act_enter.setChecked(args[0] == "on")
-        else:
-            self.act_enter.toggle()
+        on = args[0] == "on" if args and args[0] in ("on", "off") else not self.act_enter.isChecked()
+        (self.act_enter if on else self.act_select).setChecked(True)
 
     def _goto_empty_staff(self, st, y, pane) -> bool:
         """The end of the part that staff shows (the staves of the \\score

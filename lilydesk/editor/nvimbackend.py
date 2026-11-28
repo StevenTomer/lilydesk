@@ -214,6 +214,11 @@ class NvimBackend(EditorBackend):
         return self._cursor
 
     def set_cursor(self, line: int, col: int) -> None:
+        # Put the cursor there: in visual mode, moving it would stretch the
+        # selection instead (and the next edit would act on all of it).
+        if self._mode in ("v", "V", "\x16", "s", "S", "\x13"):
+            self.client.call("nvim_command", "normal! \x1b")
+            self._mode = "n"
         self.client.call("nvim_win_set_cursor", 0, [line + 1, self._bytecol(line, col)])
         self._cursor = (line, col)
         self._emit_cursor(line, col)

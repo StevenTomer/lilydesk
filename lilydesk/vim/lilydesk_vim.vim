@@ -128,6 +128,10 @@ function! LilydeskDo(actions) abort
     elseif a[0] ==# 'redo'
       silent redo
     elseif a[0] ==# 'cursor'
+      " Put the cursor there (in visual mode it would stretch the selection).
+      if mode() =~# "^[vV\<C-v>sS\<C-s>]"
+        execute "normal! \<Esc>"
+      endif
       call setcursorcharpos(a[1] + 1, a[2] + 1)
     elseif a[0] ==# 'select'
       execute "normal! \<Esc>"
