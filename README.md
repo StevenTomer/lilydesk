@@ -12,7 +12,8 @@ a Frescobaldi-style Qt editor and a Vim 9 terminal backend. Planned: MIDI
 playback and input.
 
 The menus (Edit, Engrave, View) have no Alt+letter keys, so every key still
-goes to Vim; everything in them is also a `:Lily` command.
+goes to Vim (except Ctrl+Tab, which switches between the editor and the
+score); everything in them is also a `:Lily` command.
 
 ## Real Vim 9
 
@@ -53,8 +54,10 @@ re-dock); close the ones you don't use (View ▸ Keypad brings them back).
 Right-click a button to replace or remove it, or an empty slot to put a
 button there; View ▸ Keypad ▸ Customize keypad… arranges pages, rows,
 columns and button size, and can show the page that fits what the cursor
-is on. The layout is saved; View ▸ Reset the window layout and "Restore
-the default keypad" undo it.
+is on. The layout — which pages float, where, and their sizes — is saved
+as soon as it changes, so it survives even when lilydesk doesn't get to
+close normally; View ▸ Reset the window layout and "Restore the default
+keypad" undo it.
 
 ### Marks
 
@@ -75,7 +78,25 @@ The same works from Vim with the cursor on the mark (`\mf`, `^"rit."`).
 A blue line in the score shows where the editor's cursor is: just after the
 note it is on (where `:Lily note`, and typing a–g in the score, put the
 next note), and the note itself is boxed. Dragging a box on the score
-selects that music (visual mode in Vim). The left button never scrolls the
+selects that music (visual mode in Vim): the notes of one voice, the one
+nearest where you start dragging, since Vim selects one stretch of text
+and voices are often written in separate variables.
+
+**Ctrl+Tab** (or Ctrl+Shift+Tab) switches the keyboard between the editor
+and the score — the one shortcut lilydesk takes from Vim.
+
+### The edit bar and editing keys in the score
+
+Above the score: undo, redo, select all, cut, copy, paste, then up/down a
+step, up/down an octave, previous/next note, the other spelling (C♯ ⇄ D♭)
+and, for a selected mark, above/below/automatic. They dim when they don't
+apply to what the cursor is on (View ▸ "Edit bar above the score" hides
+it). With the score focused, Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) undo and
+redo in the editor, Ctrl+A selects the music of the passage the cursor is
+in (e.g. the soprano's variable), and Ctrl+X / C / V cut, copy and paste
+music: copied notes go to the clipboard as text and paste after the note
+at the cursor sounding as they did, whatever the octave marks around them
+(`:Lily undo`, `redo`, `selectall`, `cut`, `copy`, `paste`). The left button never scrolls the
 score; the wheel and Page Up/Down do.
 
 | Command | Does |
