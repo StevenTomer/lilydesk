@@ -72,7 +72,15 @@ pattern** makes one from the rhythm of the selected notes (named pb, pc…
 or as you like) and puts those notes in it; the definition goes after the
 file's others. `:Lily pattern pa`, `:Lily newpattern [name] [{ rhythm }]
 [apply]`. A file without `\music_pattern` gets `\include
-"changepitch.ly"` if that file is next to it.
+"changepitch.ly"` if that file is next to it. The note after a pattern
+gets its duration written out, so it keeps its length. A new pattern's
+name is never one the file already defines.
+
+Right-click a pattern to **edit** it (its rhythm or name: uses follow a new
+name) or **remove** it: where it was used, the notes it played are written
+out in its rhythm, so the music doesn't change. Patterns from an include
+are edited there. `:Lily editpattern pa [newname] { rhythm }`, `:Lily
+removepattern pa`.
 
 ### Marks
 

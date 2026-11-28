@@ -138,6 +138,8 @@ class MainWindow(QMainWindow):
             self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.patternpad)
         self.patternpad.command.connect(self.run_op)
         self.patternpad.newRequested.connect(self.new_pattern)
+        self.patternpad.editRequested.connect(self.edit_pattern)
+        self.patternpad.removeRequested.connect(self.remove_pattern)
         backend.register_command("new", lambda _a: QTimer.singleShot(0, self.new_score))
         self.keypad.changed.connect(self._refresh_scorebar)
         clip = QGuiApplication.clipboard()
@@ -444,11 +446,33 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         pats, _has = self.ops.patterns(text)
-        dlg = NewPatternDialog(pt.suggest_name([p.name for p in pats]), rhythm, has_sel, self)
+        dlg = NewPatternDialog(self.ops.suggest_pattern_name(text), rhythm, has_sel, self)
         if dlg.exec():
             cmd = dlg.command()
             if cmd:
                 self.run_op(cmd)
+
+    def edit_pattern(self, name: str):
+        p = next((p for p in self.ops.patterns()[0] if p.name == name), None)
+        if p is None:
+            return
+        rhythm = p.music.strip()
+        if rhythm.startswith("{") and rhythm.endswith("}"):
+            rhythm = rhythm[1:-1].strip()
+        dlg = NewPatternDialog(name, rhythm, False, self, edit=True)
+        if dlg.exec():
+            new_name, music = dlg.values()
+            if new_name and music:
+                self.run_op(f"editpattern {name} {new_name} {music}")
+
+    def remove_pattern(self, name: str):
+        uses = len(pt._uses(self.backend.text(), name))
+        msg = f"Remove the pattern \\{name}?"
+        if uses:
+            msg += (f"\n\nIt is used {uses} time{'s' if uses != 1 else ''}: those notes will be "
+                    "written out in its rhythm, so the music stays the same.")
+        if QMessageBox.question(self, "Remove pattern", msg) == QMessageBox.StandardButton.Yes:
+            self.run_op(f"removepattern {name}")
 
     def _on_buffer(self, buf: int):
         res = self.results.get(buf)

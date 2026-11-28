@@ -61,6 +61,58 @@ class PatternTest(unittest.TestCase):
         with self.assertRaises(Exception):
             ops.run("newpattern pq { c4 c8 }")
 
+    def ops_for(self, text):
+        be = FakeBackend(text)
+        be.path = lambda: self.path
+        ops = EditOps(be)
+        ops.register()
+        return be, ops
+
+    def select(self, be, a, b):
+        m = DocumentMirror(be.text())
+        be.set_selection(m.position(a), m.position(b))
+
+    def test_following_notes_keep_their_duration(self):
+        # O Master: a pattern on "a4 g" in "a2 a4 g a bes" (a, bes are quarters)
+        text = SCORE + "s = \\relative c'' { a2 a4 g a bes a2 }\n"
+        be, ops = self.ops_for(text)
+        ops.run("newpattern pb { c4. c8 }")
+        t = be.text()
+        i = t.index("a2 a4 g")
+        self.select(be, i + 3, i + 6)
+        ops.run("pattern pb")
+        self.assertIn("{ a2 \\pb { a g } a4 bes a2 }", be.text())
+
+    def test_new_name_avoids_any_definition(self):
+        text = SCORE.replace("pa = \\music_pattern", "pb = #(define-music-function (x) (ly:music?) x)\npa = \\music_pattern")
+        be, ops = self.ops_for(text)
+        self.assertEqual(ops.suggest_pattern_name(), "pc")
+        with self.assertRaises(Exception):
+            ops.run("newpattern pb { c4 c8 }")
+        ops.run("newpattern { c4 c8 }")      # no selection needed with a rhythm
+        self.assertIn("pc = \\music_pattern { c4 c8 }", be.text())
+
+    def test_edit_and_remove(self):
+        text = SCORE + "s = \\relative c'' { \\pa { a b c } d4 \\pa { e f g } }\n"
+        be, ops = self.ops_for(text)
+        ops.run("editpattern pa pq { c4. c8 c4 }")
+        t = be.text()
+        self.assertIn("pq = \\music_pattern { c4. c8 c4 }\n", t)
+        self.assertNotIn("\\pa", t)
+        self.assertIn("{ \\pq { a b c } d4 \\pq { e f g } }", t)
+        ops.run("removepattern pq")
+        t = be.text()
+        self.assertNotIn("pq", t)
+        self.assertIn("{ a4. b8 c4 d4 e4. f8 g4 }", t)
+        self.assertEqual(len(be.undo_stack), 2)
+        with self.assertRaises(Exception):
+            ops.run("removepattern pd")        # from changepitch.ly: not ours
+
+    def test_expand_matches_changepitch(self):
+        self.assertEqual(pt.expand("{ c8. c16 c8~ c4. r4 }", ["a", "b", "c", "d"]),
+                         "a8. b16 c8~ c4. r4 d8.")
+        self.assertEqual(pt.expand("{ c4 r8 c8 }", ["a", "b"]), "a4 r8 b8")
+
 
 if __name__ == "__main__":
     unittest.main()

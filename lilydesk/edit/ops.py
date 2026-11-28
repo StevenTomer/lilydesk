@@ -86,6 +86,7 @@ class EditOps:
             "selectall": self.op_selectall, "copy": self.op_copy, "cut": self.op_cut,
             "paste": self.op_paste,
             "pattern": self.op_pattern, "newpattern": self.op_newpattern,
+            "editpattern": self.op_editpattern, "removepattern": self.op_removepattern,
             "markdir": self.op_markdir, "up": lambda a: self.op_markdir(["up"]),
             "down": lambda a: self.op_markdir(["down"]),
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
@@ -334,11 +335,20 @@ class EditOps:
         text, off, m = self._text_and_cursor()
         pats, has_function = self.patterns(text)
         name = args.pop(0) if args and not args[0].startswith("{") else \
-            pt.suggest_name([p.name for p in pats])
+            self.suggest_pattern_name(text)
         if not name.isalpha():
             raise EditError("a pattern's name is letters only (e.g. pf)")
+        if name in pt.taken_names(text, self.backend.path()):
+            raise EditError(f"\\{name} is already defined: choose another name")
         rest = " ".join(args).strip()
-        targets = self._targets(text, off, m)
+        targets: list[int] = []
+        if use or not rest:
+            try:
+                targets = self._targets(text, off, m)
+            except Exception:
+                if not rest:
+                    raise EditError("select the notes whose rhythm the pattern is") from None
+                use = False
         if rest:
             music = rest if rest.startswith("{") else "{ " + rest + " }"
         else:
@@ -354,6 +364,53 @@ class EditOps:
         new, _at = pt.add_definition(new, name, music)
         self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
         self.notify(f"New pattern \\{name} = {music}")
+
+    def suggest_pattern_name(self, text: str | None = None) -> str:
+        text = self.backend.text() if text is None else text
+        return pt.suggest_name(sorted(pt.taken_names(text, self.backend.path())))
+
+    def _own_pattern(self, text: str, name: str):
+        pats, _has = self.patterns(text)
+        p = next((p for p in pats if p.name == name), None)
+        if p is None:
+            raise EditError(f"no pattern \\{name}")
+        if p.source:
+            raise EditError(f"\\{name} is defined in {p.source}: edit it there")
+        return p
+
+    def op_editpattern(self, args):
+        """:Lily editpattern pa [newname] { c4. c8 } — a pattern's rhythm
+        and/or name (its uses follow a new name)."""
+        if not args:
+            raise EditError("e.g. :Lily editpattern pa { c4. c8 }")
+        args = list(args)
+        name = args.pop(0)
+        new_name = args.pop(0) if args and not args[0].startswith("{") else name
+        text, off, _m = self._text_and_cursor()
+        p = self._own_pattern(text, name)
+        if not new_name.isalpha():
+            raise EditError("a pattern's name is letters only (e.g. pf)")
+        if new_name != name and new_name in pt.taken_names(text, self.backend.path()):
+            raise EditError(f"\\{new_name} is already defined: choose another name")
+        rest = " ".join(args).strip() or p.music
+        music = rest if rest.startswith("{") else "{ " + rest + " }"
+        try:
+            new = pt.redefine(text, name, new_name, music)
+        except ValueError as e:
+            raise EditError(str(e)) from None
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+        self.notify(f"\\{new_name} = {music}")
+
+    def op_removepattern(self, args):
+        """:Lily removepattern pa — the pattern gone; where it was used, the
+        notes it played are written out instead (the music doesn't change)."""
+        if not args:
+            raise EditError("which pattern? e.g. :Lily removepattern pa")
+        text, off, _m = self._text_and_cursor()
+        p = self._own_pattern(text, args[0])
+        new = pt.remove(text, p.name, p.music)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+        self.notify(f"Removed \\{p.name}")
 
     def _include_changepitch(self, text: str) -> str:
         """\\music_pattern comes from changepitch.ly: include it if it is next

@@ -14,7 +14,7 @@ from PyQt6.QtCore import QObject, QProcess, QSize, QStandardPaths, Qt, pyqtSigna
 from PyQt6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QDockWidget,
                              QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListView,
-                             QListWidget, QListWidgetItem, QToolButton, QVBoxLayout, QWidget)
+                             QListWidget, QListWidgetItem, QMenu, QToolButton, QVBoxLayout, QWidget)
 
 from .patterns import Pattern
 
@@ -124,6 +124,8 @@ class PatternPad(QDockWidget):
     """A keypad page of the file's patterns, as their rhythms."""
     command = pyqtSignal(str)      # a :Lily command line
     newRequested = pyqtSignal()
+    editRequested = pyqtSignal(str)
+    removeRequested = pyqtSignal(str)
 
     HEIGHT = 40
 
@@ -167,6 +169,8 @@ class PatternPad(QDockWidget):
         self.list.setIconSize(QSize(220, self.HEIGHT))
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.itemClicked.connect(self._clicked)
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._menu)
         lay.addWidget(self.list, 1)
         self.setWidget(w)
 
@@ -196,6 +200,7 @@ class PatternPad(QDockWidget):
             item.setToolTip(f"\\{p.name} = \\music_pattern {p.music}{where}\n"
                             f"Click: the selected notes in this rhythm (\\{p.name} {{ pitches }}),\n"
                             f"or, with nothing selected, \\{p.name} {{  }} after the cursor\n"
+                            f"Right-click: edit or remove it\n"
                             f":Lily pattern {p.name}")
             item.setData(Qt.ItemDataRole.UserRole, p.name)
             self.list.addItem(item)
@@ -211,6 +216,31 @@ class PatternPad(QDockWidget):
             self.note.setText("")
         self.note.setVisible(bool(self.note.text()))
 
+    def _menu(self, pos) -> None:
+        item = self.list.itemAt(pos)
+        if item is None:
+            return
+        name = item.data(Qt.ItemDataRole.UserRole)
+        p = next((p for p in self.patterns if p.name == name), None)
+        if p is None:
+            return
+        menu = QMenu(self)
+        use = menu.addAction(f"Use \\{name}")
+        edit = menu.addAction("Edit…")
+        rm = menu.addAction("Remove…")
+        if p.source:
+            for a in (edit, rm):
+                a.setEnabled(False)
+            menu.addSeparator()
+            menu.addAction(f"(defined in {os.path.basename(p.source)})").setEnabled(False)
+        a = menu.exec(self.list.viewport().mapToGlobal(pos))
+        if a is use:
+            self.command.emit(f"pattern {name}")
+        elif a is edit:
+            self.editRequested.emit(name)
+        elif a is rm:
+            self.removeRequested.emit(name)
+
     def _clicked(self, item) -> None:
         name = item.data(Qt.ItemDataRole.UserRole)
         if name:
@@ -220,9 +250,10 @@ class PatternPad(QDockWidget):
 class NewPatternDialog(QDialog):
     """Name a new pattern; its rhythm (from the selection) can be changed."""
 
-    def __init__(self, name: str, rhythm: str, has_selection: bool, parent=None):
+    def __init__(self, name: str, rhythm: str, has_selection: bool, parent=None,
+                 edit: bool = False):
         super().__init__(parent)
-        self.setWindowTitle("New pattern")
+        self.setWindowTitle("Edit pattern" if edit else "New pattern")
         form = QFormLayout(self)
         self.name = QLineEdit(name)
         form.addRow("Name", self.name)
@@ -232,11 +263,22 @@ class NewPatternDialog(QDialog):
         self.use = QCheckBox("Use it for the selected notes")
         self.use.setChecked(has_selection)
         self.use.setEnabled(has_selection)
-        form.addRow("", self.use)
+        if not edit:
+            form.addRow("", self.use)
+        else:
+            self.use.hide()
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
+
+    def values(self) -> tuple[str, str]:
+        """(name, "{ rhythm }"), or blanks if not valid."""
+        name = self.name.text().strip()
+        rhythm = self.rhythm.text().strip()
+        if not name.isalpha() or not rhythm:
+            return "", ""
+        return name, rhythm if rhythm.startswith("{") else "{ " + rhythm + " }"
 
     def command(self) -> str | None:
         """newpattern NAME { RHYTHM } [apply]"""

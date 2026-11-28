@@ -117,6 +117,33 @@ def find(text: str, path: str = "", include_dirs: list[str] | None = None) -> tu
     return list(found.values()), has_function[0]
 
 
+_ASSIGN = re.compile(r"(?m)^[ \t]*([A-Za-z]+)[ \t]*=")
+
+
+def taken_names(text: str, path: str = "", include_dirs: list[str] | None = None) -> set[str]:
+    """Every name the text (and its includes) defines: a new pattern must
+    not take one (O Master's own `pa` is a music function)."""
+    include_dirs = include_dirs or []
+    names: set[str] = set()
+    seen: set[str] = set()
+
+    def scan(src: str, here: str):
+        clean = strip_comments(src)
+        names.update(m.group(1) for m in _ASSIGN.finditer(clean))
+        for m in _INCLUDE.finditer(clean):
+            p = _resolve(m.group(1), here, include_dirs)
+            if p and os.path.realpath(p) not in seen:
+                seen.add(os.path.realpath(p))
+                try:
+                    with open(p, encoding="utf-8", errors="replace") as f:
+                        scan(f.read(), os.path.dirname(p))
+                except OSError:
+                    pass
+
+    scan(text, os.path.dirname(path) if path else os.getcwd())
+    return names
+
+
 def time_signature(text: str) -> str:
     m = _TIME.search(strip_comments(text))
     return m.group(1) if m else "4/4"
@@ -205,6 +232,12 @@ def apply(text: str, positions: list[int], name: str) -> tuple[str, int, int]:
         raise ValueError("select some notes to put in the pattern")
     start = le._item_start(text, items[ks[0]][0])
     end = le._item_end(text, items[ks[-1]][0])
+    # The notes inside lose their durations, so the next note would take
+    # the last one written before them: write its own out.
+    if ks[-1] + 1 < len(items):
+        nxt, written, eff = items[ks[-1] + 1]
+        if written is None and nxt.insert_pos >= end:
+            text = text[:nxt.insert_pos] + eff + text[nxt.insert_pos:]
     new = f"\\{name} {{ {' '.join(pitches)} }}"
     return text[:start] + new + text[end:], start, start + len(new)
 
@@ -254,3 +287,104 @@ def add_definition(text: str, name: str, music: str) -> tuple[str, int]:
         at = len(text) if nl < 0 else nl + 1
         return text[:at] + "\n" + line + text[at:], at + 1
     return line + "\n" + text, 0
+
+
+# -- editing and removing ------------------------------------------------------
+
+def _definition(text: str, name: str) -> tuple[int, int, int] | None:
+    """(line start, music start, end of its line) of `name = \\music_pattern {…}`."""
+    clean = strip_comments(text)
+    last = None
+    for m in _DEF.finditer(clean):
+        if m.group(1) == name:
+            last = m
+    if last is None:
+        return None
+    end = _braces(clean, last.end())
+    nl = text.find("\n", end)
+    return last.start(), last.end(), (len(text) if nl < 0 else nl + 1)
+
+
+def _uses(text: str, name: str) -> list[tuple[int, int, int]]:
+    """Each `\\name { pitches }` as (start, inner start, end)."""
+    clean = strip_comments(text)
+    out = []
+    for m in re.finditer(r"\\" + re.escape(name) + r"(?![A-Za-z])\s*(?=\{)", clean):
+        end = _braces(clean, m.end())
+        out.append((m.start(), m.end(), end))
+    return out
+
+
+def expand(pattern_music: str, pitches: list[str]) -> str:
+    """The notes `\\pat { pitches }` plays, written out: each pattern note
+    takes the next pitch (a tied note keeps the one before), rests stay,
+    the pattern repeats while pitches remain; every duration written."""
+    body = pattern_music.strip()
+    if not body.startswith("{"):
+        body = "{ " + body + " }"
+    items = le._items(body)
+    if not items or not pitches:
+        return " ".join(pitches)
+    out: list[str] = []
+    k, tied, pitch = 0, False, None
+    left = list(pitches)
+    guard = 0
+    while guard < 10000:
+        guard += 1
+        it, written, eff = items[k % len(items)]
+        start = le._item_start(body, it)
+        src = body[start:le._item_end(body, it)]
+        rest = src[:1] in ("r", "R", "s") and (len(src) == 1 or not src[1].isalpha())
+        if not rest and not tied:
+            if not left:
+                break
+            pitch = left.pop(0)
+        if rest and not left:
+            break
+        if not rest:
+            if src.startswith("<"):
+                close = src.find(">")
+                tail = src[close + 1:]
+            else:
+                m = _PITCH.match(src)
+                tail = src[m.end():] if m else src
+            if written is None:
+                tail = eff + tail
+            word = pitch + tail
+        else:
+            word = src if written else src[:1] + eff + src[1:]
+        was_tie = not rest and "~" in src
+        tied = was_tie
+        out.append(word)
+        k += 1
+        if not left and not tied and k % len(items) == 0:
+            break
+    return " ".join(out)
+
+
+def remove(text: str, name: str, music: str) -> str:
+    """The pattern gone: its uses written out as plain notes, then its
+    definition deleted (the music sounds the same)."""
+    for start, inner, end in reversed(_uses(text, name)):
+        sub = text[inner:end]
+        pos = [it.pos for it, _w, _e in le._items(sub)]
+        pitches = pitches_of(sub, pos) if pos else []
+        text = text[:start] + expand(music, pitches) + text[end:]
+    d = _definition(text, name)
+    if d:
+        text = text[:d[0]] + text[d[2]:]
+    return text
+
+
+def redefine(text: str, name: str, new_name: str, music: str) -> str:
+    """A new rhythm and/or name for a pattern defined in the text; its uses
+    follow a new name."""
+    d = _definition(text, name)
+    if d is None:
+        raise ValueError(f"\\{name} isn't defined in this file")
+    line_end = d[2]
+    text = text[:d[0]] + f"{new_name} = \\music_pattern {music}\n" + text[line_end:]
+    if new_name != name:
+        for start, _inner, _end in reversed(_uses(text, name)):
+            text = text[:start] + "\\" + new_name + text[start + 1 + len(name):]
+    return text
