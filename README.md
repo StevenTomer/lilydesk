@@ -122,8 +122,9 @@ at the cursor sounding as they did, whatever the octave marks around them
 (`:Lily undo`, `redo`, `selectall`, `cut`, `copy`, `paste`). The left button never scrolls the
 score; the wheel and Page Up/Down do (Shift+wheel: left and right,
 Ctrl+wheel: zoom). A click on a staff away from any note puts the cursor
-after the note before that place, so the next note you type goes there;
-on a staff with no music yet, at the end of its part.
+after the note before that place, so the next note you type goes there
+(before a part's first note: in front of it); on a staff with no music
+yet, at the end of its part.
 
 Two buttons on the edit bar choose what a click in the score does (N in
 the score switches, `:Lily enternotes on|off`):
@@ -169,7 +170,9 @@ Click a note (or `:Lily entry`): the score takes the keyboard (orange
 frame) until Esc. `a`–`g` insert a note after the cursor, Shift+letter
 adds it to the chord, Alt+letter changes the pitch; `0`–`6` set the
 duration (whole … 64th); `.` dot; `+`/`-` sharp/flat; `'`/`,` octave;
-↑/↓ step (Ctrl: octave); ←/→ previous/next; Delete/Backspace delete; `r`
+↑/↓ step (Ctrl: octave); ←/→ previous/next in the part (← from the first
+note: before it, where a note entered goes in front); Shift+←/→ select
+note by note; Delete/Backspace delete; `r`
 rest; `~` tie; `(` `)` slur; `<` `>` hairpins. Turn off View ▸ "Keep the
 focus in the score after a click" to have clicks put the focus back in Vim
 instead.

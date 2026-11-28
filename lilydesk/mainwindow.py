@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QInputDialog, QLabel, QMa
 PREVIEW_THRESHOLD_S = 1.5
 
 from .edit.keypad import Keypad, _applies
-from .edit.ops import EditError, EditOps
+from .edit.ops import EditError, EditOps, before_item
 from .edit import patterns as pt
 from .edit.panels import LyricsPanel, NewScoreDialog, SettingsDialog, templates_dir
 from .edit.patternpad import NewPatternDialog, PatternPad
@@ -819,7 +819,11 @@ class MainWindow(QMainWindow):
         elif here:       # before this line's first note: after the one before it
             first = min(here, key=lambda g: g.moment)
             earlier = [g for g in items if g.moment < first.moment]
-            target = max(earlier, key=lambda g: g.moment) if earlier else first
+            if not earlier:      # before the part's first note: in front of it
+                if self._goto_before(first, pane) and self.act_enter.isChecked():
+                    self._enter_at(st, x, y, pane)
+                return
+            target = max(earlier, key=lambda g: g.moment)
         elif items:      # a line with nothing in this staff: after its music so far
             before = [g for g in items if (g.book, g.page, smap.page_rect(g)[1]) < (st.book, st.page, sy0)]
             target = max(before or items, key=lambda g: g.moment)
@@ -832,6 +836,25 @@ class MainWindow(QMainWindow):
             return
         if self._goto_empty_staff(st, y, pane) and self.act_enter.isChecked():
             self._enter_at(st, x, y, pane)
+
+    def _goto_before(self, grob, pane) -> bool:
+        """The cursor just before a note (the first of its part), so a note
+        entered next goes in front of it."""
+        link, m = self._link_for(pane), self.mirror
+        if not link or not m:
+            return False
+        pos = link.text_position(grob, m)
+        if pos is None:
+            return False
+        text = m.text
+        self.backend.set_cursor(*m.position(before_item(text, m.offset(*pos))))
+        self.status.setText("Before the first note: a note entered goes in front of it")
+        self.ctx_timer.start()
+        if self.act_entry.isChecked():
+            pane.setFocus()
+        else:
+            self.backend.focus()
+        return True
 
     def _enter_at(self, st, x, y, pane):
         """Enter notes: the note on the line or space clicked, after the

@@ -57,6 +57,7 @@ class FakeBackend(EditorBackend):
         return self._cursor
 
     def set_cursor(self, line: int, col: int) -> None:
+        self._sel = None          # like Vim leaving visual mode
         self._cursor = (line, col)
         self._emit_cursor(line, col)
 

@@ -97,6 +97,7 @@ class EditOps:
             "markdir": self.op_markdir, "up": lambda a: self.op_markdir(["up"]),
             "down": lambda a: self.op_markdir(["down"]),
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
+            "extend": lambda a: self.extend(int(a[0]) if a else 1),
             "header": self.op_header, "paper": self.op_paper, "staffsize": self.op_staffsize,
         }
 
@@ -832,26 +833,70 @@ class EditOps:
         self.set_settings({"staff_size": float(args[0]) if args else None})
 
     # -- navigation ------------------------------------------------------------
-    def move(self, by: int) -> None:
+    def extend(self, by: int) -> None:
+        """Shift+arrow: grow or shrink the selection by one item at its moving
+        end (from the item at the cursor when nothing is selected)."""
         text, off, m = self._text_and_cursor()
-        starts = [it.pos for it, _, _ in self.items(text)]
+        sel = self.backend.selection()
+        probe = m.offset(*sel[0]) if sel else off
+        lo, hi = _top_block(text, probe)
+        items = [x for x in self.items(text) if lo <= le._item_start(text, x[0]) < hi]
+        if not items:
+            return
+        starts = [le._item_start(text, it) for it, _, _ in items]
+
+        def index(o):
+            at = [i for i, s in enumerate(starts) if s <= o]
+            return at[-1] if at else -1
+        state = getattr(self, "_extend_state", None)
+        if sel and state and state[2] == (m.offset(*sel[0]), m.offset(*sel[1])):
+            anchor, head = state[0], state[1]
+        elif sel:
+            anchor, head = index(m.offset(*sel[0])), index(m.offset(*sel[1]))
+            if by < 0:
+                anchor, head = head, anchor
+        else:
+            anchor = head = index(off)
+            if anchor < 0:                  # before the first item
+                anchor, head = 0, -1
+        head = max(0, min(len(items) - 1, head + by))
+        if anchor < 0:
+            anchor = 0
+        a, b = min(anchor, head), max(anchor, head)
+        end = le._item_end(text, items[b][0]) - 1
+        while end > starts[b] and text[end].isspace():
+            end -= 1
+        self.backend.set_selection(m.position(starts[a]), m.position(end))
+        self._extend_state = (anchor, head, (starts[a], end))
+
+    def move(self, by: int) -> None:
+        """To the next or previous item of the music the cursor is in; back
+        from the first, to before it (where a note entered goes first)."""
+        text, off, m = self._text_and_cursor()
+        lo, hi = _top_block(text, off)
+        items = [x for x in self.items(text) if lo <= le._item_start(text, x[0]) < hi]
+        starts = [le._item_start(text, it) for it, _, _ in items]
         if not starts:
             return
+        if off < starts[0]:                       # before the first
+            if by > 0:
+                self.backend.set_cursor(*m.position(starts[0]))
+            return
+        k = max(i for i, s in enumerate(starts) if s <= off)
         if by > 0:
-            try:
-                here = max(off, self._item_at(text, off).pos)
-            except EditError:
-                here = off
-            nxt = [p for p in starts if p > here]
-            target = nxt[0] if nxt else starts[-1]
+            target = starts[min(k + 1, len(starts) - 1)]
+        elif k == 0:
+            target = before_item(text, starts[0])
         else:
-            cur = self._item_at(text, off).pos
-            prv = [p for p in starts if p < cur]
-            target = prv[-1] if prv else starts[0]
-        # A chord's item starts at its '>': land on the '<' instead.
-        if text[target] == ">":
-            target = text.rfind("<", 0, target)
+            target = starts[k - 1]
         self.backend.set_cursor(*m.position(target))
+
+
+def before_item(text: str, start: int) -> int:
+    """A cursor position just before the item starting at `start` (in the
+    space or brace before it): the caret is drawn before the item and a
+    note entered there goes in front of it."""
+    return max(0, start - 1)
 
 
 def _top_block(text: str, off: int) -> tuple[int, int]:

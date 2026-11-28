@@ -13,6 +13,47 @@ def at(text, needle, k=0):
     return DocumentMirror(text).position(off)
 
 
+class Navigation(unittest.TestCase):
+    T = "S = \\relative c'' {\n  g4 a b c\n}\nB = \\relative c { c1 }\n"
+
+    def setUp(self):
+        self.be = FakeBackend(self.T)
+        self.ops = EditOps(self.be)
+        self.ops.register()
+        self.m = DocumentMirror(self.T)
+
+    def selected(self):
+        a, b = self.be.selection()
+        return self.T[self.m.offset(*a):self.m.offset(*b) + 1]
+
+    def test_back_from_the_first_note_is_before_it(self):
+        self.be.set_cursor(*at(self.T, "a b"))
+        self.ops.run("prev")
+        self.assertEqual(self.m.offset(*self.be.cursor()), self.T.index("g4"))
+        self.ops.run("prev")
+        self.assertEqual(self.m.offset(*self.be.cursor()), self.T.index("g4") - 1)
+        self.ops.run("keys 64")          # entered in front
+        self.assertIn("  e,4 g4 a b c", self.be.text())
+
+    def test_next_stays_in_the_part(self):
+        self.be.set_cursor(*at(self.T, "c\n}"))
+        self.ops.run("next")
+        self.assertEqual(self.m.offset(*self.be.cursor()), self.T.index("c\n}"))
+
+    def test_shift_arrows_select(self):
+        self.be.set_cursor(*at(self.T, "a b"))
+        self.ops.run("extend 1")
+        self.assertEqual(self.selected(), "a b")
+        self.ops.run("extend 1")
+        self.assertEqual(self.selected(), "a b c")
+        self.ops.run("extend -1")
+        self.ops.run("extend -1")
+        self.ops.run("extend -1")
+        self.assertEqual(self.selected(), "g4 a")
+        self.ops.run("next")             # an arrow alone: no selection
+        self.assertIsNone(self.be.selection())
+
+
 class OpsTest(unittest.TestCase):
     def make(self, text, needle, k=0):
         be = FakeBackend(text)

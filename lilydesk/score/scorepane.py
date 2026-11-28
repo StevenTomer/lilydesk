@@ -56,6 +56,8 @@ def entry_command(ev) -> str | None:
         return f"chord {name}" if shift else f"note {name}"
     if K.Key_0 <= key <= K.Key_6 and not (ctrl or alt):
         return f"dur {_DENEMO_DIGITS[key - K.Key_0]}"
+    if shift and not alt and key in (K.Key_Left, K.Key_Right):
+        return "extend " + ("-1" if key == K.Key_Left else "1")
     simple = {
         K.Key_Up: "octave 1" if ctrl else "step 1",
         K.Key_Down: "octave -1" if ctrl else "step -1",
