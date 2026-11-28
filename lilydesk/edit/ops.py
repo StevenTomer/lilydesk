@@ -85,6 +85,7 @@ class EditOps:
             "undo": lambda a: self.backend.undo(), "redo": lambda a: self.backend.redo(),
             "selectall": self.op_selectall, "copy": self.op_copy, "cut": self.op_cut,
             "paste": self.op_paste,
+            "keys": self.op_keys,
             "pattern": self.op_pattern, "newpattern": self.op_newpattern,
             "editpattern": self.op_editpattern, "removepattern": self.op_removepattern,
             "markdir": self.op_markdir, "up": lambda a: self.op_markdir(["up"]),
@@ -483,6 +484,25 @@ class EditOps:
         else:
             keys = self._nearest_keys(text, off, letter, shift)
             new, start = le.insert(text, off, keys, dur or "4", after=False)
+        self.apply(text, new, cursor=start)
+
+    def op_keys(self, args):
+        """:Lily keys 60 64 67 — a note (one MIDI key) or chord played on a
+        MIDI keyboard, entered after the cursor at the entry duration,
+        spelled for the key signature, sounding at the pitch played."""
+        try:
+            keys = sorted({int(a) for a in args})
+        except ValueError:
+            raise EditError("e.g. :Lily keys 60 64 67 (MIDI key numbers)") from None
+        if not keys or not all(0 <= k < 128 for k in keys):
+            raise EditError("e.g. :Lily keys 60 64 67 (MIDI key numbers)")
+        text, off, _m = self._text_and_cursor()
+        items = self._items_here(text, off)
+        if items:
+            it = self._item_at(text, off, items)
+            new, start = le.insert(text, it.pos, keys, self.entry_duration, after=True)
+        else:
+            new, start = le.insert(text, off, keys, self.entry_duration or "4", after=False)
         self.apply(text, new, cursor=start)
 
     def op_rest(self, args):

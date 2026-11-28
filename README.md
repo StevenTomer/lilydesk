@@ -8,8 +8,8 @@ Status: early. Working now: embedded Neovim (your `~/.vimrc` and plugins),
 engraving on save or after a pause, click a note to jump to it, cursor and
 visual selection highlighted in the score, LilyPond errors in the quickfix
 list (`:copen`) and as diagnostics, WYSIWYG editing with a keypad (below),
-a Frescobaldi-style Qt editor and a Vim 9 terminal backend. Planned: MIDI
-playback and input.
+a Frescobaldi-style Qt editor and a Vim 9 terminal backend, MIDI playback
+and note entry from a MIDI keyboard.
 
 The menus (Edit, Engrave, View) have no Alt+letter keys, so every key still
 goes to Vim (except Ctrl+Tab, which switches between the editor and the
@@ -184,6 +184,36 @@ only the bars around it (from the bar before to two bars after), shown in a
 strip above the score, then the whole score replaces it. `:Lily preview
 auto|always|off` changes this. The preview reprints the key signature where
 it starts, which LilyPond's own `showLastLength` doesn't.
+
+## MIDI
+
+**Playback**: ▶ on the edit bar, Space in the score, Ctrl+Shift+Space
+anywhere, or `:Lily play` plays the score from the note at the cursor
+(MIDI ▸ Play from the start, `:Lily play start`); the same again stops
+(`:Lily stop`). The notes sounding are outlined in green and kept in view.
+It plays to MIDI ▸ Output: the **built-in synth** (FluidSynth with a General
+MIDI soundfont, started when first needed; on Fedora `dnf install
+fluidsynth fluid-soundfont-gm`, on Debian/Ubuntu `apt install fluidsynth
+fluid-soundfont-gm`; on Windows, Windows' own GS synth) or a MIDI port,
+such as a keyboard's own sounds.
+
+**Note entry**: choose your keyboard in MIDI ▸ Input. Each note or chord
+you play (keys held together are one chord, so it may be spread a little)
+goes in after the cursor at the entry duration, spelled for the key
+signature and at the octave you played, in `\relative` music too
+(`:Lily keys 60 64 67` does the same). It works whether Vim or the score
+has the focus. A keyboard chosen once is connected again whenever it's
+plugged in. MIDI thru plays the keyboard through the output, for one
+without its own sound.
+
+Music that is made relative where it is used, as in
+`Sop = \relative c'' { \keepWithTag #'S \AllMeasures }`, is read the way
+LilyPond reads it, so notes entered into its `\S { … }` phrases get the
+right octaves.
+
+Linux MIDI goes through the ALSA sequencer (your user needs access to
+`/dev/snd/seq`, which a desktop login gives), Windows MIDI through WinMM;
+neither needs anything installed for Python.
 
 ## New scores and templates
 

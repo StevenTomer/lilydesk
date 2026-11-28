@@ -61,6 +61,14 @@ class EngraveTest(unittest.TestCase):
         self.assertGreater(x, x1)
         self.assertGreater(y1 - y0, 4 * (x1 - x0) / 1.5)   # taller than the staff
 
+    def test_midi_notes_match_the_score_map(self):
+        from lilydesk.midi.smf import MidiFile
+        self.assertTrue(self.res.midi)
+        m = MidiFile.read(self.res.midi[0])
+        ons = sorted({m.moment(e.tick) for e in m.events if e.is_note_on})
+        heads = sorted({g.moment for g in self.smap.grobs if g.type == "NoteHead" and g.moment is not None})
+        self.assertEqual(ons, heads)
+
     def test_pitch_name(self):
         self.assertEqual(pitch_name(2, -0.5, 0), "es'")
         self.assertEqual(pitch_name(5, -0.5, -1), "as")

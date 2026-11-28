@@ -18,6 +18,12 @@ class _CursorHighlighter(highlight.Highlighter):
     radius = 2
 
 
+class _PlayHighlighter(highlight.Highlighter):
+    color = QColor(30, 170, 60)
+    lineWidth = 3
+    radius = 3
+
+
 class _SelectionHighlighter(highlight.Highlighter):
     color = QColor(40, 120, 255)
     lineWidth = 1
@@ -56,6 +62,7 @@ def entry_command(ev) -> str | None:
         K.Key_Left: "prev", K.Key_Right: "next",
         K.Key_Delete: "delete", K.Key_Backspace: "delete",
         K.Key_R: "rest",
+        K.Key_Space: "play",
     }
     if key in simple and not alt:
         return simple[key]
@@ -86,6 +93,7 @@ class ScorePane(qpageview.View):
         self.smap: ScoreMap | None = None
         self._cursor_hl = _CursorHighlighter()
         self._sel_hl = _SelectionHighlighter()
+        self._play_hl = _PlayHighlighter()
         self._press = None
         self._drag = None
         self._band: QRubberBand | None = None
@@ -143,6 +151,13 @@ class ScorePane(qpageview.View):
             self.highlight(self._areas(grobs), self._cursor_hl, scroll=scroll)
         else:
             self.clearHighlight(self._cursor_hl)
+
+    def show_playing(self, grobs: list[Grob], scroll: bool = False) -> None:
+        """The notes sounding while the score plays."""
+        if grobs:
+            self.highlight(self._areas(grobs), self._play_hl, scroll=scroll)
+        else:
+            self.clearHighlight(self._play_hl)
 
     def show_caret(self, caret: tuple[Grob, bool] | None, scroll: bool = False) -> None:
         """The score cursor: where the text cursor is, as an insertion line."""

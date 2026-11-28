@@ -23,6 +23,7 @@ from .edit import lilyedit
 from .editor.backend import EditorBackend
 from .document import DocumentMirror
 from .link import ScoreLink
+from .midi.ui import MidiControls
 from .render import RenderResult, RenderService, lilypond_version
 from .edit import staves as staves_mod
 from .score.scoremap import ITEM_TYPES, ScoreMap, half_space, window_around
@@ -128,6 +129,7 @@ class MainWindow(QMainWindow):
         self.ops.before_op = self._before_op
         self.ops.after_op = self._after_op
         self.ops.register()
+        self.midi = MidiControls(self)
         self.keypad = Keypad(self, render.lilypond)
         self.keypad.command.connect(self.run_op)
         self._build_scorebar()
@@ -245,6 +247,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_log)
 
+        self.midi.build_menu(mb)
+
         m = mb.addMenu("View")
         m.addAction(self.act_switch)
         m.addSeparator()
@@ -287,6 +291,9 @@ class MainWindow(QMainWindow):
 
     def _build_scorebar(self):
         self._scorebar_actions = []
+        for a in self.midi.scorebar_actions():
+            self.scorebar.addAction(a)
+        self.scorebar.addSeparator()
         for cid in self.SCOREBAR:
             if cid is None:
                 self.scorebar.addSeparator()
@@ -550,6 +557,10 @@ class MainWindow(QMainWindow):
     # -- WYSIWYG ops --------------------------------------------------------------
     def run_op(self, line: str):
         """Run a :Lily op from a button or a key in the score."""
+        name, _, rest = line.partition(" ")
+        if name in self.midi.commands:       # not an edit: no undo step, no engraving
+            self.midi.commands[name](rest.split())
+            return
         try:
             self.ops.run(line)
         except EditError:
@@ -805,6 +816,7 @@ class MainWindow(QMainWindow):
             ev.ignore()
             return
         self._save_layout()
+        self.midi.close()
         self.render.cancel()
         self.preview_render.cancel()
         super().closeEvent(ev)
