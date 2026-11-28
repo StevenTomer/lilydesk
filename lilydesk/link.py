@@ -79,6 +79,39 @@ class ScoreLink:
         want = {id(g) for g in grobs}
         return [(off, off + n) for g, off, n in self._live(mirror) if id(g) in want]
 
+    # A variable assignment starting a line (SopMusic = …): music on either
+    # side of one is not one stretch of text.
+    _ASSIGNMENT = re.compile(r"\n\s*[A-Za-z][\w-]*\s*=")
+
+    def range_for(self, grobs: list[Grob], mirror: DocumentMirror,
+                  anchor: Grob | None = None) -> tuple[int, int] | None:
+        """The text to select for a box dragged on the score: [start, end).
+        The editor's selection is one stretch of text, but a box over a
+        staff can hold several voices written in different variables, and a
+        key or time signature from a shared one; so it is the notes of one
+        voice (the anchor's: nearest where the drag began), from the one
+        stretch of text the anchor is in."""
+        live = {id(g): (off, n) for g, off, n in self._live(mirror)}
+        items = [g for g in grobs if g.type in ITEM_TYPES and id(g) in live] or \
+            [g for g in grobs if id(g) in live]
+        if not items:
+            return None
+        if anchor is None or id(anchor) not in live or anchor not in items:
+            anchor = items[0]
+        voice = [g for g in items if g.voice == anchor.voice and g.staff == anchor.staff] or [anchor]
+        spans = sorted({live[id(g)] for g in voice})
+        text = mirror.text
+        clusters, cur = [], [spans[0]]
+        for prev, nxt in zip(spans, spans[1:]):
+            if self._ASSIGNMENT.search(text, prev[0] + prev[1], max(prev[0] + prev[1], nxt[0])):
+                clusters.append(cur)
+                cur = []
+            cur.append(nxt)
+        clusters.append(cur)
+        at = live[id(anchor)][0]
+        chosen = next((c for c in clusters if c[0][0] <= at <= c[-1][0]), clusters[0])
+        return chosen[0][0], max(o + n for o, n in chosen)
+
     def caret(self, mirror: DocumentMirror, line: int, col: int) -> tuple[Grob, bool] | None:
         """The score cursor for a text cursor: (item, after). Typed notes go
         after the item the cursor is on (or last passed), so the caret is

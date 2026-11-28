@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from PyQt6.QtCore import QSettings, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
                              QSplitter, QToolBar, QVBoxLayout, QWidget)
 
@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status, 1)
 
         # No keyboard shortcuts (and no Alt+letter menu keys) on purpose:
-        # every key belongs to Vim. Actions are also :Lily commands, so they
+        # every key belongs to Vim — except Ctrl+Tab, editor <-> score. Actions are also :Lily commands, so they
         # can be mapped in a vimrc.
         self.act_render = QAction("Engrave", self, triggered=self.render_now)
         self.act_render.setToolTip("Engrave now\n:Lily engrave")
@@ -88,6 +88,13 @@ class MainWindow(QMainWindow):
                                  checkable=True, checked=True)
         self.act_entry.setToolTip("Clicking a note keeps the focus in the score, where\n"
                                   "a–g, 0–6, arrows, +/-, . edit like Denemo (Esc: back to Vim)")
+        # The one shortcut: the editor can't receive Ctrl+Tab in a terminal
+        # Vim anyway, and nothing in Vim uses it by default.
+        self.act_switch = QAction("Switch between editor and score", self, triggered=self.switch_focus)
+        self.act_switch.setShortcuts([QKeySequence("Ctrl+Tab"), QKeySequence("Ctrl+Shift+Tab")])
+        self.act_switch.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.act_switch.setToolTip("Ctrl+Tab\n:Lily entry (to the score)")
+        self.addAction(self.act_switch)
         self.act_settings = QAction("Score settings…", self, triggered=self.open_settings)
         self.act_settings.setToolTip("Title, composer…, paper and staff size\n:Lily settings")
         tb = QToolBar("Engrave")
@@ -113,7 +120,7 @@ class MainWindow(QMainWindow):
             pane.leave.connect(self.backend.focus)
             pane.grobClicked.connect(lambda g, mods, p=pane: self._on_grob_clicked(g, mods, p))
             pane.noteDragged.connect(lambda g, steps, p=pane: self._on_note_dragged(g, steps, p))
-            pane.rangeSelected.connect(lambda gs, p=pane: self._on_range_selected(gs, p))
+            pane.rangeSelected.connect(lambda gs, anchor, p=pane: self._on_range_selected(gs, p, anchor))
         backend.register_command("entry", lambda _a: self.score.setFocus())
         self.lyrics = LyricsPanel(self.backend.text, self._apply_lyrics, self)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.lyrics)
@@ -188,6 +195,8 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_log)
 
         m = mb.addMenu("View")
+        m.addAction(self.act_switch)
+        m.addSeparator()
         m.addAction(self.act_sync)
         m.addAction(self.act_entry)
         m.addSeparator()
@@ -479,16 +488,23 @@ class MainWindow(QMainWindow):
         else:
             self.backend.focus()
 
-    def _on_range_selected(self, grobs, pane):
-        """A box dragged on the score: select that music in the editor."""
+    def switch_focus(self):
+        """Ctrl+Tab: from the editor to the score, and back."""
+        if self.score.hasFocus() or self.preview.hasFocus():
+            self.backend.focus()
+        else:
+            self.score.setFocus()
+
+    def _on_range_selected(self, grobs, pane, anchor=None):
+        """A box dragged on the score: select that music in the editor (one
+        voice: the one nearest where the drag began)."""
         link, m = self._link_for(pane), self.mirror
         if not link or not m:
             return
-        spans = link.spans(grobs, m)
-        if not spans:
+        r = link.range_for(grobs, m, anchor)
+        if r is None:
             return
-        lo = min(a for a, _b in spans)
-        hi = max(b for _a, b in spans)
+        lo, hi = r
         self.backend.set_selection(m.position(lo), m.position(max(lo, hi - 1)))
         self.ctx_timer.start()
         if self.act_entry.isChecked():

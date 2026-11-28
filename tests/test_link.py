@@ -6,8 +6,9 @@ from lilydesk.link import ScoreLink
 
 
 class _G:
-    def __init__(self, name, col):
-        self.name, self.line, self.char, self.type = name, 1, col, "NoteHead"
+    def __init__(self, name, col, line=1, voice=1, kind="NoteHead"):
+        self.name, self.line, self.char, self.type = name, line, col, kind
+        self.voice, self.staff = voice, 1
 
 
 class _Map:
@@ -46,6 +47,29 @@ class LinkTest(unittest.TestCase):
         g = self.link.entries[2][0]
         self.assertEqual(self.link.text_position(g, m), (0, 14))
         self.assertEqual([x.name for x in self.link.grobs_at(m, 0, 14)], ["g"])
+
+
+
+class BoxTest(unittest.TestCase):
+    """A box over a two-voice staff whose voices are separate variables,
+    with the key from a shared one (O Master Let Me Walk With Thee)."""
+    TEXT = ("keyTime = { \\key f \\major }\n"
+            "Sop = { a2 a4 g a bes a2 f g1 }\n"
+            "Alto = { f2 f4 g f c f e d2. }\n")
+
+    def test_one_voice_one_stretch(self):
+        lines = self.TEXT.split("\n")
+        key = _G("key", lines[0].index("\\key"), 1, voice=None, kind="KeySignature")
+        sop = [_G("a", lines[1].index("a2"), 2), _G("a", lines[1].index("a4"), 2),
+               _G("g", lines[1].index("g a"), 2)]
+        alto = [_G("f", lines[2].index("f2"), 3, voice=2), _G("f", lines[2].index("f4"), 3, voice=2)]
+        grobs = [key] + sop + alto
+        link = ScoreLink(_Res(self.TEXT), _Map(grobs))
+        m = DocumentMirror(self.TEXT)
+        lo, hi = link.range_for(grobs, m, sop[0])
+        self.assertEqual(self.TEXT[lo:hi], "a2 a4 g")
+        lo, hi = link.range_for(grobs, m, alto[1])
+        self.assertEqual(self.TEXT[lo:hi], "f2 f4")
 
 
 if __name__ == "__main__":

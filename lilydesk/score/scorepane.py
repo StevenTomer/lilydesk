@@ -9,7 +9,7 @@ import qpageview
 from qpageview import highlight
 
 from .mupdfpage import MuPdfDocument
-from .scoremap import SELECTABLE, Grob, ScoreMap, caret_line, half_space, name_after_steps, staff_of
+from .scoremap import ITEM_TYPES, SELECTABLE, Grob, ScoreMap, caret_line, half_space, name_after_steps, staff_of
 
 
 class _CursorHighlighter(highlight.Highlighter):
@@ -68,7 +68,7 @@ class ScorePane(qpageview.View):
     entryCommand = pyqtSignal(str)             # a :Lily command from a key
     leave = pyqtSignal()                       # Esc: back to the editor
     noteDragged = pyqtSignal(object, int)      # NoteHead grob, scale steps (up > 0)
-    rangeSelected = pyqtSignal(list)           # grobs inside a box dragged on the score
+    rangeSelected = pyqtSignal(list, object)   # grobs inside a dragged box; the item nearest where it began
 
     # The left button is for the music (clicks, dragging notes, selecting
     # with a box), never for scrolling: the wheel and Page Up/Down scroll.
@@ -171,6 +171,22 @@ class ScorePane(qpageview.View):
                     if r is not None and r.intersects(rect):
                         out.append(g)
         return out
+
+    def _nearest_item(self, grobs: list[Grob], pos: QPointF) -> Grob | None:
+        """The note or rest closest to a point (where a box drag began)."""
+        best, best_d = None, None
+        for g in grobs:
+            if g.type not in ITEM_TYPES:
+                continue
+            r = self.view_rect(g)
+            if r is None:
+                continue
+            dx = max(r.left() - pos.x(), 0.0, pos.x() - r.right())
+            dy = max(r.top() - pos.y(), 0.0, pos.y() - r.bottom())
+            d = dx * dx + dy * dy
+            if best_d is None or d < best_d:
+                best, best_d = g, d
+        return best
 
     def show_selection(self, grobs: list[Grob]) -> None:
         if grobs:
@@ -294,6 +310,7 @@ class ScorePane(qpageview.View):
                 self.grobClicked.emit(d["grob"], ev.modifiers())
             return
         if ev.button() == Qt.MouseButton.LeftButton and self._press is not None:
+            start = QPointF(self._press)
             band = self._band is not None and self._band.isVisible()
             rect = QRectF(self._band.geometry()) if band else None
             if self._band is not None:
@@ -302,7 +319,7 @@ class ScorePane(qpageview.View):
             if band:          # a box: select what's in it
                 grobs = self.grobs_in_view_rect(rect)
                 if grobs:
-                    self.rangeSelected.emit(grobs)
+                    self.rangeSelected.emit(grobs, self._nearest_item(grobs, start))
             else:             # a click
                 g = self.grob_at(ev.position().toPoint())
                 if g is not None:
