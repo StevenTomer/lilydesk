@@ -59,6 +59,21 @@ as soon as it changes, so it survives even when lilydesk doesn't get to
 close normally; View ▸ Reset the window layout and "Restore the default
 keypad" undo it.
 
+### Rhythm patterns
+
+With changepitch.ly's `\music_pattern`, `pa = \music_pattern { c8. c16
+c8 c4. }` names a rhythm and `\pa { es f g f }` plays those pitches in it.
+The **Patterns** page of the keypad shows the patterns the file can use
+(its own and its includes'), each drawn as its rhythm, engraved by
+LilyPond in the score's time signature. Click one to put the selected
+notes in that rhythm (`\pa { their pitches }`; a tied pair is one pitch),
+or, with nothing selected, to write `\pa {  }` after the cursor. **+ New
+pattern** makes one from the rhythm of the selected notes (named pb, pc…
+or as you like) and puts those notes in it; the definition goes after the
+file's others. `:Lily pattern pa`, `:Lily newpattern [name] [{ rhythm }]
+[apply]`. A file without `\music_pattern` gets `\include
+"changepitch.ly"` if that file is next to it.
+
 ### Marks
 
 Click a dynamic, "rit.", a tempo or rehearsal mark, an articulation, a
@@ -158,6 +173,18 @@ only the bars around it (from the bar before to two bars after), shown in a
 strip above the score, then the whole score replaces it. `:Lily preview
 auto|always|off` changes this. The preview reprints the key signature where
 it starts, which LilyPond's own `showLastLength` doesn't.
+
+## New scores and templates
+
+File ▸ New score… (`:Lily new`) starts a score from a template: melody,
+piano, voice and piano, choir (four staves or two), lead sheet, string
+quartet — with the title, composer, key, time, tempo and a number of bars
+of rests — or from one of **your** templates: File ▸ Save as a template…
+keeps the file you're editing (e.g. a hymn laid out the way you like,
+with its includes) in ~/.local/share/lilydesk/templates, and a new score
+from it gets the new title and composer. Save it beside the files it
+`\include`s. The new file opens in the editor (`:edit` in Vim); File ▸
+Open… does the same for an existing one.
 
 ## Formatting: the lilypond-format Vim plugin
 

@@ -141,6 +141,11 @@ function! LilydeskDo(actions) abort
   return 1
 endfunction
 
+function! LilydeskEdit(path) abort
+  execute 'confirm edit' fnameescape(a:path)
+  redraw
+endfunction
+
 function! LilydeskSel() abort
   if mode() !~# "^[vV\<C-v>]"
     return v:null

@@ -41,6 +41,7 @@ lilydesk/vim/lilydesk.vim
 lilydesk/vim/lilydesk_vim.vim
 lilydesk/vim/lilypond-format/autoload/lilypond/format.vim
 lilydesk/vim/lilypond-format/plugin/lilypond_format.vim
+tests/test_clipboard.py
 tests/test_document.py
 tests/test_engrave.py
 tests/test_link.py

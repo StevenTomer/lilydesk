@@ -10,6 +10,7 @@ selection when there is one.
 """
 from __future__ import annotations
 
+import re
 import shlex
 from dataclasses import dataclass
 from typing import Callable
@@ -18,6 +19,7 @@ from ..document import DocumentMirror
 from ..editor.backend import EditorBackend, Hunk
 from . import lilyedit as le
 from . import marks as mk
+from . import patterns as pt
 
 NOTE_NAMES = "cdefgab"
 # Denemo's digits: 0 = whole note … 6 = 64th.
@@ -83,6 +85,7 @@ class EditOps:
             "undo": lambda a: self.backend.undo(), "redo": lambda a: self.backend.redo(),
             "selectall": self.op_selectall, "copy": self.op_copy, "cut": self.op_cut,
             "paste": self.op_paste,
+            "pattern": self.op_pattern, "newpattern": self.op_newpattern,
             "markdir": self.op_markdir, "up": lambda a: self.op_markdir(["up"]),
             "down": lambda a: self.op_markdir(["down"]),
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
@@ -294,6 +297,76 @@ class EditOps:
         b = max(items[-1].pos, items[-1].end - 1)
         nm = DocumentMirror(text)
         self.backend.set_selection(nm.position(a), nm.position(b))
+
+    # -- rhythm patterns (\music_pattern) -----------------------------------
+    def patterns(self, text: str | None = None) -> tuple[list, bool]:
+        """The patterns this file can use, and whether \\music_pattern exists."""
+        text = self.backend.text() if text is None else text
+        return pt.find(text, self.backend.path())
+
+    def op_pattern(self, args):
+        """:Lily pattern pa — the selected notes in that rhythm (\\pa { pitches });
+        no selection: \\pa {  } after the cursor, to type pitches into."""
+        if not args:
+            raise EditError("which pattern? e.g. :Lily pattern pa")
+        name = args[0]
+        text, off, m = self._text_and_cursor()
+        sel = self._selected(text, m)
+        try:
+            if sel:
+                new, start, end = pt.apply(text, sel, name)
+                self.apply(text, new, select=(start, end - 1))
+            else:
+                new, at = pt.insert_empty(text, off, name)
+                self.apply(text, new, cursor=at)
+        except ValueError as e:
+            raise EditError(str(e)) from None
+
+    def op_newpattern(self, args):
+        """:Lily newpattern [name] [{ c8. c16 c8 }] [apply] — a new pattern.
+        Without a rhythm it is the rhythm of the selected notes (or the one
+        at the cursor), and those notes then use it; with one, `apply` puts
+        the selected notes in it too."""
+        args = list(args)
+        use = bool(args) and args[-1] == "apply"
+        if use:
+            args.pop()
+        text, off, m = self._text_and_cursor()
+        pats, has_function = self.patterns(text)
+        name = args.pop(0) if args and not args[0].startswith("{") else \
+            pt.suggest_name([p.name for p in pats])
+        if not name.isalpha():
+            raise EditError("a pattern's name is letters only (e.g. pf)")
+        rest = " ".join(args).strip()
+        targets = self._targets(text, off, m)
+        if rest:
+            music = rest if rest.startswith("{") else "{ " + rest + " }"
+        else:
+            music, use = pt.rhythm_of(text, targets), True
+        new = text
+        if use:
+            try:
+                new, _s, _e = pt.apply(text, targets, name)
+            except ValueError:
+                pass      # rests only: just define it
+        if not has_function:
+            new = self._include_changepitch(new)
+        new, _at = pt.add_definition(new, name, music)
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), off))
+        self.notify(f"New pattern \\{name} = {music}")
+
+    def _include_changepitch(self, text: str) -> str:
+        """\\music_pattern comes from changepitch.ly: include it if it is next
+        to the file, else say what's missing."""
+        import os
+        path = self.backend.path()
+        here = os.path.dirname(path) if path else ""
+        if here and os.path.isfile(os.path.join(here, "changepitch.ly")):
+            m = re.search(r'(?m)^\\version.*$', text)
+            at = m.end() + 1 if m else 0
+            return text[:at] + '\\include "changepitch.ly"\n' + text[at:]
+        raise EditError("patterns need \\music_pattern (from changepitch.ly), which this file "
+                        "doesn't include")
 
     def op_markdir(self, args):
         """:Lily markdir up|down|auto — put the mark at the cursor above or

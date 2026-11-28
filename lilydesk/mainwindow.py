@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import os
+import re
 
-from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
-from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
-                             QSplitter, QToolBar, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QKeySequence
+from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QInputDialog, QLabel, QMainWindow,
+                             QMessageBox, QPlainTextEdit, QSplitter, QToolBar, QVBoxLayout,
+                             QWidget)
 
 # An edit first engraves only the bars around it when a whole engraving took
 # longer than this (AndroLily's fast preview).
@@ -14,11 +16,13 @@ PREVIEW_THRESHOLD_S = 1.5
 
 from .edit.keypad import Keypad, _applies
 from .edit.ops import EditError, EditOps
-from .edit.panels import LyricsPanel, SettingsDialog
+from .edit import patterns as pt
+from .edit.panels import LyricsPanel, NewScoreDialog, SettingsDialog, templates_dir
+from .edit.patternpad import NewPatternDialog, PatternPad
 from .edit import lilyedit
 from .editor.backend import EditorBackend
 from .link import ScoreLink
-from .render import RenderResult, RenderService
+from .render import RenderResult, RenderService, lilypond_version
 from .score.scoremap import ScoreMap, window_around
 from .score.scorepane import ScorePane
 
@@ -125,6 +129,16 @@ class MainWindow(QMainWindow):
         self.keypad = Keypad(self, render.lilypond)
         self.keypad.command.connect(self.run_op)
         self._build_scorebar()
+        # The Patterns pad (\music_pattern rhythms), a page beside the keypad's.
+        self.patternpad = PatternPad(render.lilypond, self)
+        lines = next((d for d in self.keypad.docks if d.objectName() == "keypad-lines"), None)
+        if lines is not None:
+            self.tabifyDockWidget(lines, self.patternpad)
+        else:
+            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.patternpad)
+        self.patternpad.command.connect(self.run_op)
+        self.patternpad.newRequested.connect(self.new_pattern)
+        backend.register_command("new", lambda _a: QTimer.singleShot(0, self.new_score))
         self.keypad.changed.connect(self._refresh_scorebar)
         clip = QGuiApplication.clipboard()
         self.ops.clipboard_get = lambda: clip.text()
@@ -185,9 +199,18 @@ class MainWindow(QMainWindow):
     # -- menus and layout -----------------------------------------------------------
     def _build_menus(self):
         mb = self.menuBar()
-        # An editor that owns file actions (the Qt editor; in Vim it's :e, :w).
+        m = mb.addMenu("File")
+        a = m.addAction("New score…", self.new_score)
+        a.setToolTip("From a template, built in or yours\n:Lily new")
+        if not getattr(self.backend, "actions", None):    # Vim: :e and :w do the rest
+            m.addAction("Open…", self.open_dialog)
+        m.addSeparator()
+        m.addAction("Save as a template…", self.save_template)
+        m.addAction("Open the templates folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(templates_dir())))
+        # An editor that owns file actions (the Qt editor's Ctrl+N/O/S…).
         if getattr(self.backend, "actions", None):
-            m = mb.addMenu("File")
+            m.addSeparator()
             for a in self.backend.actions:
                 m.addAction(a)
 
@@ -244,6 +267,9 @@ class MainWindow(QMainWindow):
         m.clear()
         for a in self.keypad.toggle_actions():
             m.addAction(a)
+        a = self.patternpad.toggleViewAction()
+        a.setText("Keypad: Patterns")
+        m.addAction(a)
         m.addSeparator()
         m.addAction("Customize keypad…", self.keypad.customize)
         m.addAction("Restore the default keypad", self.keypad.reset)
@@ -355,6 +381,74 @@ class MainWindow(QMainWindow):
     @property
     def mirror(self):
         return getattr(self.backend, "mirror", None)
+
+    # -- new files and templates -------------------------------------------------
+    def _start_dir(self) -> str:
+        p = self.backend.path()
+        return os.path.dirname(p) if p else os.path.expanduser("~")
+
+    def new_score(self):
+        dlg = NewScoreDialog(self._start_dir(), lilypond_version(self.render.lilypond), self)
+        if dlg.exec() and dlg.path:
+            self.backend.open_file(dlg.path)
+            self.backend.focus()
+
+    def open_dialog(self):
+        path, _f = QFileDialog.getOpenFileName(self, "Open", self._start_dir(),
+                                               "LilyPond (*.ly *.ily *.lyi);;All files (*)")
+        if path:
+            self.backend.open_file(path)
+            self.backend.focus()
+
+    def save_template(self):
+        text = self.backend.text()
+        if not text.strip():
+            self.status.setText("Nothing to save as a template")
+            return
+        base = os.path.splitext(os.path.basename(self.backend.path() or "template"))[0]
+        name, ok = QInputDialog.getText(self, "Save as a template",
+                                        "Name (it appears in File ▸ New score):", text=base)
+        name = re.sub(r"[^\w\- ()]+", "", name or "").strip()
+        if not ok or not name:
+            return
+        path = os.path.join(templates_dir(), name + ".ly")
+        if os.path.exists(path) and QMessageBox.question(
+                self, "Save as a template", f"Replace your template “{name}”?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.status.setText(f"Saved the template “{name}” (as it is now: clear the music first "
+                            "for a blank one)")
+
+    # -- patterns ------------------------------------------------------------------
+    def _update_patterns(self):
+        text = self.backend.text()
+        try:
+            pats, has = self.ops.patterns(text)
+        except Exception as e:  # never let it break engraving
+            self._flash(f"patterns: {e}")
+            return
+        self.patternpad.set_patterns(pats, pt.time_signature(text), has)
+
+    def new_pattern(self):
+        text = self.backend.text()
+        m = self.mirror
+        rhythm, has_sel = "", False
+        if m is not None:
+            try:
+                off = m.offset(*self.backend.cursor())
+                targets = self.ops._targets(text, off, m)
+                has_sel = bool(self.backend.selection())
+                rhythm = pt.rhythm_of(text, targets)
+            except Exception:
+                pass
+        pats, _has = self.ops.patterns(text)
+        dlg = NewPatternDialog(pt.suggest_name([p.name for p in pats]), rhythm, has_sel, self)
+        if dlg.exec():
+            cmd = dlg.command()
+            if cmd:
+                self.run_op(cmd)
 
     def _on_buffer(self, buf: int):
         res = self.results.get(buf)
@@ -513,6 +607,8 @@ class MainWindow(QMainWindow):
 
     def _on_rendered(self, res: RenderResult):
         buf = self._rendering_buf
+        if buf == self.buf:
+            self._update_patterns()
         self.log.setPlainText(res.log)
         errors = [d for d in res.diagnostics if d.severity == "error"]
         if buf == self.buf:

@@ -83,6 +83,9 @@ class EditorBackend(ABC):
         """Expose an app action as an editor command (`:Lily <name> args...`
         in Vim), so it can be mapped and recorded in macros."""
 
+    def open_file(self, path: str) -> None:
+        """Edit another file (File ▸ New / Open): :edit in Vim."""
+
     # -- undo ------------------------------------------------------------
     def undo(self) -> None:
         """The editor's own undo (from the score: Ctrl+Z)."""

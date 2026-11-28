@@ -3,15 +3,16 @@
 Both write through lilyedit as one undo step, like every other edit."""
 from __future__ import annotations
 
+import os
 import re
 from typing import Callable
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                             QDockWidget, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                             QLabel, QLineEdit, QPlainTextEdit, QPushButton,
-                             QTabWidget, QVBoxLayout, QWidget)
+                             QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
+                             QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from . import lilyedit as le
 
@@ -200,3 +201,126 @@ class LyricsPanel(QDockWidget):
         if new != text:
             self.apply_cb(text, new, anchor)
             self.load(anchor)
+
+
+# -- new scores -----------------------------------------------------------------------
+
+def templates_dir() -> str:
+    """Your own templates: ~/.local/share/lilydesk/templates (any .ly there)."""
+    from PyQt6.QtCore import QStandardPaths
+    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
+    d = os.path.join(base, "lilydesk", "templates")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def user_templates() -> list[tuple[str, str]]:
+    """(name, path) of your templates, by name."""
+    d = templates_dir()
+    return sorted((os.path.splitext(f)[0], os.path.join(d, f))
+                  for f in os.listdir(d) if f.endswith((".ly", ".ily")))
+
+
+TONICS = ["c", "g", "d", "a", "e", "b", "fis", "cis", "f", "bes", "es", "as", "des", "ges",
+          "ces", "gis", "dis", "ais"]
+
+
+class NewScoreDialog(QDialog):
+    """File ▸ New: a template (built in, or one of yours), the title and
+    composer, and for the built-in ones the key, time, tempo and length;
+    then where to save it (beside your other scores, so their \\include
+    files are found)."""
+
+    def __init__(self, start_dir: str, version: str | None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("New score")
+        self.start_dir = start_dir
+        self.version = version
+        self.path = ""
+        self.text = ""
+        form = QFormLayout(self)
+        self.template = QComboBox()
+        for key, name in le.TEMPLATES.items():
+            self.template.addItem(name, f"builtin:{key}")
+        mine = user_templates()
+        if mine:
+            self.template.insertSeparator(self.template.count())
+            for name, path in mine:
+                self.template.addItem(f"{name} (yours)", f"user:{path}")
+        form.addRow("Template", self.template)
+        self.title = QLineEdit()
+        form.addRow("Title", self.title)
+        self.composer = QLineEdit()
+        form.addRow("Composer", self.composer)
+        key_row = QHBoxLayout()
+        self.tonic = QComboBox()
+        self.tonic.addItems(TONICS)
+        self.mode = QComboBox()
+        self.mode.addItems(["major", "minor"])
+        key_row.addWidget(self.tonic)
+        key_row.addWidget(self.mode)
+        self.key_box = QWidget()
+        self.key_box.setLayout(key_row)
+        key_row.setContentsMargins(0, 0, 0, 0)
+        form.addRow("Key", self.key_box)
+        self.time = QComboBox()
+        self.time.setEditable(True)
+        self.time.addItems(["4/4", "3/4", "2/4", "6/8", "2/2", "6/4", "3/8", "9/8", "12/8"])
+        form.addRow("Time", self.time)
+        self.tempo = QSpinBox(minimum=0, maximum=300, value=0, specialValueText="none")
+        form.addRow("Tempo (quarter = )", self.tempo)
+        self.bars = QSpinBox(minimum=1, maximum=200, value=8)
+        form.addRow("Bars of rests", self.bars)
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        form.addRow(self.hint)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText("Create…")
+        bb.accepted.connect(self._create)
+        bb.rejected.connect(self.reject)
+        form.addRow(bb)
+        self.template.currentIndexChanged.connect(self._kind_changed)
+        self._kind_changed()
+
+    def _kind_changed(self):
+        builtin = (self.template.currentData() or "builtin:").startswith("builtin:")
+        for w in (self.key_box, self.time, self.tempo, self.bars):
+            w.setEnabled(builtin)
+        self.hint.setText("" if builtin else
+                          "Your template is copied as it is, with this title and composer. "
+                          "Save it beside the files it \\includes.")
+
+    def _make_text(self) -> str:
+        kind, what = (self.template.currentData() or "builtin:melody").split(":", 1)
+        if kind == "builtin":
+            text = le.new_score(what, self.title.text().strip(), self.composer.text().strip(),
+                                self.tonic.currentText(), self.mode.currentText(),
+                                self.time.currentText().strip() or "4/4",
+                                self.tempo.value() or None, self.bars.value())
+            if self.version:
+                text = re.sub(r'\\version\s+"[^"]*"', f'\\\\version "{self.version}"', text, count=1)
+            return text
+        with open(what, encoding="utf-8") as f:
+            text = f.read()
+        values = {k: v for k, v in (("title", self.title.text().strip()),
+                                    ("composer", self.composer.text().strip())) if v}
+        return le.set_settings(text, values) if values else text
+
+    def _create(self):
+        try:
+            text = self._make_text()
+        except Exception as e:  # a bad time signature, an unreadable template
+            QMessageBox.warning(self, "New score", f"Can't make it: {e}")
+            return
+        name = re.sub(r"[^\w\- ]+", "", self.title.text().strip()) or "untitled"
+        path, _f = QFileDialog.getSaveFileName(self, "Save the new score as",
+                                               os.path.join(self.start_dir, name + ".ly"),
+                                               "LilyPond (*.ly)")
+        if not path:
+            return
+        if not path.endswith((".ly", ".ily")):
+            path += ".ly"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.path, self.text = path, text
+        self.accept()

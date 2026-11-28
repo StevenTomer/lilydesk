@@ -642,6 +642,9 @@ class VimTermBackend(EditorBackend):
     def set_selection(self, a, b) -> None:
         self._do([["select", list(a), list(b)]])
 
+    def open_file(self, path: str) -> None:
+        self._call("LilydeskEdit", path, wait=False)
+
     def undo(self) -> None:
         self._do([["undo"]])
 

@@ -200,6 +200,10 @@ class NvimBackend(EditorBackend):
                            h.text.split("\n")])
         self.client.lua("lilydesk_apply(...)", self.buf, packed)
 
+    def open_file(self, path: str) -> None:
+        name = self.client.call("nvim_call_function", "fnameescape", [path])
+        self.client.request("nvim_command", "confirm edit " + name)
+
     def undo(self) -> None:
         self.client.call("nvim_command", "undo")
 

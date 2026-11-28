@@ -177,3 +177,21 @@ class RenderService(QObject):
             sev = "warning" if m.group("sev") == "warning" else "error"
             out.append(Diagnostic(int(m.group("line")) - 1, int(m.group("col")), m.group("msg"), sev))
         return out
+
+
+_versions: dict[str, str | None] = {}
+
+
+def lilypond_version(lilypond: str) -> str | None:
+    """The installed LilyPond's version, e.g. "2.24.4" (for \\version in new files)."""
+    if lilypond not in _versions:
+        import re
+        import subprocess
+        try:
+            out = subprocess.run([lilypond, "--version"], capture_output=True, text=True,
+                                 timeout=20).stdout
+            m = re.search(r"LilyPond (\d+\.\d+\.\d+)", out)
+            _versions[lilypond] = m.group(1) if m else None
+        except (OSError, subprocess.SubprocessError):
+            _versions[lilypond] = None
+    return _versions[lilypond]

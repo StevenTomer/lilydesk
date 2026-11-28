@@ -373,6 +373,10 @@ class QtTextBackend(EditorBackend):
             return self.edit.document().characterCount() - 1
         return block.position() + min(col, block.length() - 1)
 
+    def open_file(self, path: str) -> None:
+        if self.maybe_save():
+            self.load(path)
+
     def undo(self) -> None:
         self.edit.undo()
 
