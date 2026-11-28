@@ -259,11 +259,45 @@ def window_around(smap: ScoreMap, moment: Fraction, before: int = 1,
 ITEM_TYPES = ("NoteHead", "Rest", "MultiMeasureRest")
 
 
+def staff_order(smap: ScoreMap) -> list:
+    """The staff numbers top to bottom, where each staff is first drawn
+    (LilyPond's numbers aren't in score order)."""
+    first = {}
+    for g in smap.grobs:
+        if g.type == "StaffSymbol" and g.staff is not None:
+            k = (g.book, g.page, smap.page_rect(g)[1])
+            if g.staff not in first or k < first[g.staff]:
+                first[g.staff] = k
+    return sorted(first, key=first.get)
+
+
+def staff_start(smap: ScoreMap, staff) -> tuple[Grob, float] | None:
+    """The first StaffSymbol of a staff and the x just after its clef, key
+    and time signature there: where its music begins."""
+    sts = [g for g in smap.grobs if g.type == "StaffSymbol" and g.staff == staff]
+    if not sts:
+        return None
+    st = min(sts, key=lambda g: (g.book, g.page, smap.page_rect(g)[1]))
+    sx0, sy0, sx1, sy1 = smap.page_rect(st)
+    x = sx0
+    for g in smap.by_page.get((st.book, st.page), ()):
+        if g.type in ("Clef", "KeySignature", "TimeSignature"):
+            gx0, gy0, gx1, gy1 = smap.page_rect(g)
+            if sy0 - 2 <= (gy0 + gy1) / 2 <= sy1 + 2 and gx0 < sx0 + (sx1 - sx0) / 4:
+                x = max(x, gx1)
+    return st, x + _staff_space(st) * smap.k
+
+
 def caret_line(smap: ScoreMap, anchor: Grob, after: bool = True):
     """Where the score's insertion cursor goes for an item: (page, x, y0, y1)
     in page points — a vertical line across the item's staff, just after it
     (between it and the next item on that staff) or, after=False, just
     before it. None without a staff to put it on."""
+    if isinstance(anchor, tuple):      # (StaffSymbol, x): an empty staff
+        st, x = anchor
+        sx0, sy0, sx1, sy1 = smap.page_rect(st)
+        space = _staff_space(st) * smap.k
+        return st.page, x, sy0 - space, sy1 + space
     st = staff_of(smap, anchor)
     if st is None:
         return None

@@ -117,8 +117,12 @@ class ScoreLink:
         after the item the cursor is on (or last passed), so the caret is
         drawn after it; before the first item, it is drawn before that."""
         cur = mirror.offset(line, col)
-        items = sorted(((off, g) for g, off, _n in self._live(mirror) if g.type in ITEM_TYPES),
-                       key=lambda e: e[0])
+        # Only the music the cursor is in (a part's variable): in a part with
+        # nothing in it yet, not after another part's last note.
+        from .edit.ops import _top_block
+        lo, hi = _top_block(mirror.text, cur)
+        items = sorted(((off, g) for g, off, _n in self._live(mirror)
+                        if g.type in ITEM_TYPES and lo <= off < hi), key=lambda e: e[0])
         if not items:
             return None
         before = [e for e in items if e[0] <= cur]

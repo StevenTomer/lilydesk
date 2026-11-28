@@ -26,7 +26,8 @@ from .link import ScoreLink
 from .midi.ui import MidiControls
 from .render import RenderResult, RenderService, lilypond_version
 from .edit import staves as staves_mod
-from .score.scoremap import ITEM_TYPES, ScoreMap, half_space, pitch_at, pitch_name, window_around
+from .score.scoremap import (ITEM_TYPES, ScoreMap, half_space, pitch_at, pitch_name, staff_order,
+                             staff_start, window_around)
 from .score.scorepane import ScorePane
 
 
@@ -746,8 +747,24 @@ class MainWindow(QMainWindow):
                 continue
             on = link.grobs_at(m, line, col)
             pane.show_cursor(on, scroll=scroll)
-            pane.show_caret(link.caret(m, line, col), scroll=scroll and not on)
+            caret = link.caret(m, line, col)
+            if caret is None and pane.smap is not None:
+                caret = self._empty_part_caret(pane.smap, m.text, m.offset(line, col))
+            pane.show_caret(caret, scroll=scroll and not on)
             pane.show_selection(link.grobs_in(m, *sel) if sel else [])
+
+    def _empty_part_caret(self, smap, text, off):
+        """The score cursor in a part with no notes yet: at the start of the
+        staff that shows it."""
+        name = staves_mod.part_at(text, off)
+        if name is None:
+            return None
+        order = staff_order(smap)
+        for i, parts in enumerate(staves_mod.staff_parts(text)):
+            if name in parts and i < len(order):
+                start = staff_start(smap, order[i])
+                return (start, True) if start else None
+        return None
 
     def _link_for(self, pane):
         return self.preview_link if pane is self.preview else self.links.get(self.buf)
@@ -843,15 +860,7 @@ class MainWindow(QMainWindow):
         in order; on a staff with two voices, the upper one for a click
         above the middle line)."""
         smap, text = pane.smap, self.backend.text()
-        # The staves top to bottom where each is first drawn (LilyPond's
-        # staff numbers aren't in score order).
-        first = {}
-        for g in smap.grobs:
-            if g.type == "StaffSymbol" and g.staff is not None:
-                k = (g.book, g.page, smap.page_rect(g)[1])
-                if g.staff not in first or k < first[g.staff]:
-                    first[g.staff] = k
-        order = sorted(first, key=first.get)
+        order = staff_order(smap)
         staves = staves_mod.staff_parts(text)
         try:
             parts = staves[order.index(st.staff)]

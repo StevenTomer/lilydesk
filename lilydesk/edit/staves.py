@@ -78,6 +78,14 @@ def staff_parts(text: str) -> list[list[str]]:
     return staves
 
 
+def part_at(text: str, off: int) -> str | None:
+    """The variable whose music holds offset off, if any."""
+    for name, (a, b) in definitions(text).items():
+        if a <= off <= b:
+            return name
+    return None
+
+
 def end_of(text: str, name: str) -> int | None:
     """Where to write more music in a part: at its end, before the closing
     brace (on the blank line a new score leaves there)."""

@@ -77,5 +77,11 @@ class StavesTest(unittest.TestCase):
         ops.run("keys 74")
         self.assertIn("g4 a b c d2.", be.text())
 
+    def test_part_at(self):
+        t = le.new_score("piano", bars=2)
+        self.assertEqual(sv.part_at(t, sv.end_of(t, "left")), "left")
+        self.assertEqual(sv.part_at(t, sv.end_of(t, "right")), "right")
+        self.assertIsNone(sv.part_at(t, t.index("\\score")))
+
 if __name__ == "__main__":
     unittest.main()
