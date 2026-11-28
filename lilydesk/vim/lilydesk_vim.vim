@@ -123,6 +123,10 @@ function! LilydeskDo(actions) abort
         endif
         silent call deletebufline('%', l0 + 1 + new, l0 + old)
       endif
+    elseif a[0] ==# 'undo'
+      silent undo
+    elseif a[0] ==# 'redo'
+      silent redo
     elseif a[0] ==# 'cursor'
       call setcursorcharpos(a[1] + 1, a[2] + 1)
     elseif a[0] ==# 'select'

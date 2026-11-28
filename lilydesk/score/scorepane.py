@@ -38,6 +38,11 @@ def entry_command(ev) -> str | None:
     ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
     alt = bool(mods & Qt.KeyboardModifier.AltModifier)
     K = Qt.Key
+    if ctrl and not alt:   # the usual editing keys, on the music
+        ctrl_keys = {K.Key_Z: "redo" if shift else "undo", K.Key_Y: "redo", K.Key_A: "selectall",
+                     K.Key_C: "copy", K.Key_X: "cut", K.Key_V: "paste"}
+        if key in ctrl_keys:
+            return ctrl_keys[key]
     if K.Key_A <= key <= K.Key_G and not ctrl:
         name = chr(key - K.Key_A + ord("a"))
         if alt:

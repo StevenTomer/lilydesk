@@ -404,4 +404,65 @@ class GlyphPainter:
             out.addPath(sh)
             out.addPath(fl.translated(sh.boundingRect().width() + ss * 0.4, 0))
             return out, True
+        if name in ("undo", "redo"):
+            # A curved arrow: an arc, and its head.
+            arc = QPainterPath()
+            w, h = ss * 4.4, ss * 2.6
+            if name == "undo":
+                arc.moveTo(w, h)
+                arc.cubicTo(w, -h * 0.25, ss * 0.8, -h * 0.35, ss * 0.5, h * 0.35)
+                tip = QPointF(ss * 0.5, h * 0.35)
+                head = [QPointF(tip.x() - ss * 0.9, tip.y() - ss * 0.9), tip,
+                        QPointF(tip.x() + ss * 0.9, tip.y() - ss * 0.5)]
+            else:
+                arc.moveTo(0, h)
+                arc.cubicTo(0, -h * 0.25, w - ss * 0.8, -h * 0.35, w - ss * 0.5, h * 0.35)
+                tip = QPointF(w - ss * 0.5, h * 0.35)
+                head = [QPointF(tip.x() + ss * 0.9, tip.y() - ss * 0.9), tip,
+                        QPointF(tip.x() - ss * 0.9, tip.y() - ss * 0.5)]
+            arc.moveTo(head[0])
+            arc.lineTo(head[1])
+            arc.lineTo(head[2])
+            return arc, False
+        if name == "copy":
+            p.addRoundedRect(QRectF(0, 0, ss * 2.6, ss * 3.2), ss * 0.3, ss * 0.3)
+            p.addRoundedRect(QRectF(ss * 1.2, ss * 1.2, ss * 2.6, ss * 3.2), ss * 0.3, ss * 0.3)
+            return p, False
+        if name == "paste":
+            p.addRoundedRect(QRectF(0, ss * 0.5, ss * 3.2, ss * 3.8), ss * 0.3, ss * 0.3)
+            p.addRoundedRect(QRectF(ss * 0.9, 0, ss * 1.4, ss * 1.0), ss * 0.2, ss * 0.2)
+            for i in range(3):
+                p.moveTo(ss * 0.7, ss * (1.8 + i * 0.8))
+                p.lineTo(ss * 2.5, ss * (1.8 + i * 0.8))
+            return p, False
+        if name == "cut":
+            p.addEllipse(QPointF(ss * 0.8, ss * 3.4), ss * 0.7, ss * 0.7)
+            p.addEllipse(QPointF(ss * 3.2, ss * 3.4), ss * 0.7, ss * 0.7)
+            p.moveTo(ss * 1.3, ss * 2.9)
+            p.lineTo(ss * 3.2, 0)
+            p.moveTo(ss * 2.7, ss * 2.9)
+            p.lineTo(ss * 0.8, 0)
+            return p, False
+        if name == "selectall":
+            # A dashed box round two notes.
+            heads = QPainterPath()
+            hp = self._music_path("noteheads.s2", ss * 4)
+            if hp is not None:
+                r = hp.boundingRect()
+                heads.addPath(hp.translated(ss * 1.0 - r.left(), ss * 2.4 - r.center().y()))
+                heads.addPath(hp.translated(ss * 2.6 - r.left(), ss * 1.6 - r.center().y()))
+            box = QPainterPath()
+            x0, y0, x1, y1 = 0.0, 0.0, ss * 4.6, ss * 4.0
+            step = ss * 0.7
+            x = x0
+            while x < x1:                     # dashes along top and bottom
+                box.addRect(QRectF(x, y0, min(step * 0.6, x1 - x), ss * 0.18))
+                box.addRect(QRectF(x, y1 - ss * 0.18, min(step * 0.6, x1 - x), ss * 0.18))
+                x += step
+            y = y0
+            while y < y1:                     # and the sides
+                box.addRect(QRectF(x0, y, ss * 0.18, min(step * 0.6, y1 - y)))
+                box.addRect(QRectF(x1 - ss * 0.18, y, ss * 0.18, min(step * 0.6, y1 - y)))
+                y += step
+            return heads.united(box), True
         return self._text("?", ss * 3, {}), True

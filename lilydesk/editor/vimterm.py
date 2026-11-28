@@ -642,6 +642,12 @@ class VimTermBackend(EditorBackend):
     def set_selection(self, a, b) -> None:
         self._do([["select", list(a), list(b)]])
 
+    def undo(self) -> None:
+        self._do([["undo"]])
+
+    def redo(self) -> None:
+        self._do([["redo"]])
+
     def highlight(self, ns, ranges, style) -> None:
         packed = [[a[0], a[1], b[0], b[1]] for a, b in ranges]
         self._call("LilydeskHl", self.buf, ns, packed, style, wait=False)

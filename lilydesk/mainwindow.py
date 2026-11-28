@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import QSettings, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
+from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
+from PyQt6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
 from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
                              QSplitter, QToolBar, QVBoxLayout, QWidget)
 
@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QDockWidget, QLabel, QMainWindow, QPlainTextEdit,
 # longer than this (AndroLily's fast preview).
 PREVIEW_THRESHOLD_S = 1.5
 
-from .edit.keypad import Keypad
+from .edit.keypad import Keypad, _applies
 from .edit.ops import EditError, EditOps
 from .edit.panels import LyricsPanel, SettingsDialog
 from .edit import lilyedit
@@ -51,7 +51,18 @@ class MainWindow(QMainWindow):
         self.preview_box.hide()
         right = QSplitter(Qt.Orientation.Vertical)
         right.addWidget(self.preview_box)
-        right.addWidget(self.score)
+        # The score, with the edit bar above it.
+        self.score_box = QWidget()
+        lay = QVBoxLayout(self.score_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.scorebar = QToolBar("Score edit bar")
+        self.scorebar.setObjectName("scorebar")
+        self.scorebar.setIconSize(QSize(22, 22))
+        self.scorebar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        lay.addWidget(self.scorebar)
+        lay.addWidget(self.score)
+        right.addWidget(self.score_box)
         right.setStretchFactor(0, 1)
         right.setStretchFactor(1, 2)
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -113,6 +124,18 @@ class MainWindow(QMainWindow):
         self.ops.register()
         self.keypad = Keypad(self, render.lilypond)
         self.keypad.command.connect(self.run_op)
+        self._build_scorebar()
+        self.keypad.changed.connect(self._refresh_scorebar)
+        clip = QGuiApplication.clipboard()
+        self.ops.clipboard_get = lambda: clip.text()
+        self.ops.clipboard_set = lambda t: clip.setText(t)
+        # The window layout (where the keypad pages float, their sizes) is
+        # saved whenever it changes, not only on a clean exit.
+        self._layout_timer = QTimer(self, singleShot=True, interval=800)
+        self._layout_timer.timeout.connect(self._save_layout)
+        self._layout_ready = False
+        self._watch_docks()
+        self.keypad.changed.connect(self._watch_docks)
         self.context_label = QLabel()
         self.statusBar().addPermanentWidget(self.context_label)
         for pane in (self.score, self.preview):
@@ -206,6 +229,11 @@ class MainWindow(QMainWindow):
         tba = self.toolbar.toggleViewAction()
         tba.setText("Engrave button")
         m.addAction(tba)
+        sba = self.scorebar.toggleViewAction()
+        sba.setText("Edit bar above the score")
+        sba.toggled.connect(lambda on: QSettings().setValue("view/scorebar", on))
+        self.scorebar.setVisible(QSettings().value("view/scorebar", True, bool))
+        m.addAction(sba)
         m.addSeparator()
         m.addAction("Reset the window layout", self._reset_layout)
         for menu in mb.findChildren(type(m)):
@@ -219,6 +247,68 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction("Customize keypad…", self.keypad.customize)
         m.addAction("Restore the default keypad", self.keypad.reset)
+
+    # The edit bar above the score: undo…paste, then what changes the item
+    # at the cursor. Context-sensitive like the keypad (same commands).
+    SCOREBAR = ["edit.undo", "edit.redo", None, "edit.selectall", "edit.cut", "edit.copy",
+                "edit.paste", None, "step.up", "step.down", "octave.up", "octave.down", None,
+                "prev", "next", None, "respell", None, "dir.up", "dir.down", "dir.auto"]
+
+    def _build_scorebar(self):
+        self._scorebar_actions = []
+        for cid in self.SCOREBAR:
+            if cid is None:
+                self.scorebar.addSeparator()
+                continue
+            cmd = self.keypad.commands[cid]
+            a = QAction(self.keypad.icon(cmd, 22), cmd.name, self)
+            a.setToolTip(cmd.name + (f"\n:Lily {cmd.lily}" if cmd.lily else ""))
+            a.setCheckable(cmd.checked is not None)
+            a.triggered.connect(lambda _c=False, cmd=cmd: self.keypad.run(cmd))
+            self.scorebar.addAction(a)
+            self._scorebar_actions.append((cmd, a))
+        for w in self.scorebar.findChildren(QWidget):
+            w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._update_scorebar(None)
+
+    def _refresh_scorebar(self):
+        for cmd, a in self._scorebar_actions:
+            a.setIcon(self.keypad.icon(cmd, 22))
+
+    def _update_scorebar(self, ctx):
+        for cmd, a in self._scorebar_actions:
+            on = _applies(cmd, ctx) if ctx is not None else cmd.when == "any"
+            a.setEnabled(on)
+            if cmd.checked is not None:
+                a.setChecked(bool(on and ctx is not None and ctx.selection < 2 and cmd.checked(ctx)))
+
+    def _watch_docks(self):
+        for d in self.findChildren(QDockWidget):
+            if d.property("lilydesk_watched"):
+                continue
+            d.setProperty("lilydesk_watched", True)
+            d.topLevelChanged.connect(self._layout_changed)
+            d.dockLocationChanged.connect(self._layout_changed)
+            d.visibilityChanged.connect(self._layout_changed)
+            d.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.Move, QEvent.Type.Resize) and isinstance(obj, QDockWidget) \
+                and obj.isFloating():
+            self._layout_changed()
+        return super().eventFilter(obj, ev)
+
+    def moveEvent(self, ev):
+        super().moveEvent(ev)
+        self._layout_changed()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._layout_changed()
+
+    def _layout_changed(self, *_):
+        if getattr(self, "_layout_ready", False):
+            self._layout_timer.start()
 
     def _restore_layout(self):
         st = QSettings()
@@ -245,6 +335,8 @@ class MainWindow(QMainWindow):
         self.backend.focus()
         if self.backend.text().strip():
             self.render_now()
+        # From now on, layout changes are the user's: save them.
+        QTimer.singleShot(1500, lambda: setattr(self, "_layout_ready", True))
 
     @staticmethod
     def _cmd_toggle(action):
@@ -397,6 +489,7 @@ class MainWindow(QMainWindow):
         try:
             ctx = self.ops.context()
             self.keypad.update_context(ctx)
+            self._update_scorebar(ctx)
             self.context_label.setText(self._describe(ctx))
         except Exception as e:  # never let the bar break editing
             self._flash(f"context: {e}")

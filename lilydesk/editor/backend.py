@@ -83,6 +83,13 @@ class EditorBackend(ABC):
         """Expose an app action as an editor command (`:Lily <name> args...`
         in Vim), so it can be mapped and recorded in macros."""
 
+    # -- undo ------------------------------------------------------------
+    def undo(self) -> None:
+        """The editor's own undo (from the score: Ctrl+Z)."""
+
+    def redo(self) -> None:
+        """The editor's own redo (from the score: Ctrl+Y)."""
+
     # -- Qt ----------------------------------------------------------------
     def widget(self):  # pragma: no cover - UI backends override
         return None

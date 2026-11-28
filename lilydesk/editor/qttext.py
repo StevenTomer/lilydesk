@@ -373,6 +373,12 @@ class QtTextBackend(EditorBackend):
             return self.edit.document().characterCount() - 1
         return block.position() + min(col, block.length() - 1)
 
+    def undo(self) -> None:
+        self.edit.undo()
+
+    def redo(self) -> None:
+        self.edit.redo()
+
     def cursor(self):
         c = self.edit.textCursor()
         return c.blockNumber(), c.positionInBlock()

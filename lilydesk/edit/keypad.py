@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from PyQt6.QtCore import QObject, QSettings, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog,
                              QDialogButtonBox, QDockWidget, QGridLayout, QHBoxLayout,
                              QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow,
@@ -101,6 +101,15 @@ def catalog() -> dict[str, Cmd]:
     add(Cmd("transpose", "Transpose… (the selection, or the whole file)", "Pitch",
             ("seq", [("g", "noteheads.s2"), ("t", "⇅", {"size": 0.9})]), None, "any",
             ask=("Transpose", "From → to (e.g. 'c d' or 'c bes,')", "transpose {}", False)))
+    add(Cmd("edit.undo", "Undo (Ctrl+Z in the score)", "Edit", ("draw", "undo"), "undo"))
+    add(Cmd("edit.redo", "Redo (Ctrl+Y)", "Edit", ("draw", "redo"), "redo"))
+    add(Cmd("edit.selectall", "Select all the music of this passage (Ctrl+A)", "Edit",
+            ("draw", "selectall"), "selectall"))
+    add(Cmd("edit.cut", "Cut (Ctrl+X): the rest keeps its pitches", "Edit", ("draw", "cut"), "cut",
+            "item"))
+    add(Cmd("edit.copy", "Copy (Ctrl+C)", "Edit", ("draw", "copy"), "copy", "item"))
+    add(Cmd("edit.paste", "Paste after this (Ctrl+V): copied notes keep their pitches", "Edit",
+            ("draw", "paste"), "paste", "item"))
     add(Cmd("prev", "Previous note", "Move", ("t", "◀"), "prev"))
     add(Cmd("next", "Next note", "Move", ("t", "▶"), "next"))
     add(Cmd("delete", "Delete (the mark the cursor is on, or the note)", "Edit", ("t", "✕"), "delete",
@@ -341,10 +350,16 @@ class Keypad(QObject):
         self.build()
 
     # -- building ------------------------------------------------------------
-    def icon(self, cmd: Cmd):
-        key = (cmd.id, self.config.cell, self.music.ok)
+    def icon(self, cmd: Cmd, px: int | None = None):
+        px = px or self.config.cell - 6
+        key = (cmd.id, px, self.music.ok)
         if key not in self._icons:
-            self._icons[key] = self.glyphs.icon(cmd.glyph, self.config.cell - 6)
+            g = cmd.glyph
+            if g[0] == "theme":      # the desktop's own icon, else a drawn one
+                self._icons[key] = QIcon.fromTheme(g[1]) if QIcon.hasThemeIcon(g[1]) else \
+                    self.glyphs.icon(("t", g[2]), px)
+            else:
+                self._icons[key] = self.glyphs.icon(g, px)
         return self._icons[key]
 
     def _new_dock(self, page: Page) -> QDockWidget:

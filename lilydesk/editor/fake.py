@@ -40,11 +40,18 @@ class FakeBackend(EditorBackend):
         if not hunks:
             return
         self.undo_stack.append(self._text)
+        self.redo_stack = []
         self._set_text(DocumentMirror.apply_hunks(self._text, hunks))
 
     def undo(self) -> None:
         if self.undo_stack:
+            self.redo_stack = getattr(self, "redo_stack", []) + [self._text]
             self._set_text(self.undo_stack.pop())
+
+    def redo(self) -> None:
+        if getattr(self, "redo_stack", None):
+            self.undo_stack.append(self._text)
+            self._set_text(self.redo_stack.pop())
 
     def cursor(self):
         return self._cursor

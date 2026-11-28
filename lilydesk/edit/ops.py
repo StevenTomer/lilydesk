@@ -58,6 +58,11 @@ class EditOps:
         self.backend = backend
         self.notify = notify
         self.entry_duration: str | None = None   # None: keep the prevailing one
+        # The system clipboard (the app connects Qt's): copied music goes
+        # there as text; pasting it back keeps every pitch.
+        self.clipboard_get: Callable[[], str] = lambda: ""
+        self.clipboard_set: Callable[[str], None] = lambda s: None
+        self._clip: tuple[str, list] | None = None   # (fragment, absolute pitches)
         self.before_op: Callable[[], None] = lambda: None
         self.after_op: Callable[[bool], None] = lambda ok: None   # ok: it succeeded
         self.ops: dict[str, Callable[[list[str]], object]] = {
@@ -75,6 +80,9 @@ class EditOps:
             "bar": self.op_bar, "tempo": self.op_tempo, "text": self.op_text,
             "transpose": self.op_transpose, "rel2abs": self.op_rel2abs,
             "format": self.op_format, "indent": self.op_indent,
+            "undo": lambda a: self.backend.undo(), "redo": lambda a: self.backend.redo(),
+            "selectall": self.op_selectall, "copy": self.op_copy, "cut": self.op_cut,
+            "paste": self.op_paste,
             "markdir": self.op_markdir, "up": lambda a: self.op_markdir(["up"]),
             "down": lambda a: self.op_markdir(["down"]),
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
@@ -220,6 +228,72 @@ class EditOps:
         if self.backend.selection():
             return None
         return mk.mark_at(text, off)
+
+    # -- clipboard ------------------------------------------------------------
+    def _targets(self, text: str, off: int, m: DocumentMirror) -> list[int]:
+        """The selected items, or the one at the cursor."""
+        items = self.items(text)
+        sel = self._selected(text, m, items)
+        if sel:
+            return sel
+        return [self._item_at(text, off, items).pos]
+
+    def op_copy(self, args):
+        """:Lily copy — the selected music (one voice) to the clipboard."""
+        text, off, m = self._text_and_cursor()
+        try:
+            fragment, pitches = le.copy(text, self._targets(text, off, m))
+        except ValueError as e:
+            raise EditError(str(e)) from None
+        self._clip = (fragment, pitches)
+        self.clipboard_set(fragment)
+        self.notify(f"Copied: {fragment if len(fragment) < 50 else fragment[:47] + '…'}")
+
+    def op_cut(self, args):
+        """:Lily cut — copy, then delete (the rest of the music keeps its pitches)."""
+        text, off, m = self._text_and_cursor()
+        targets = self._targets(text, off, m)
+        self.op_copy(args)
+        new, _ = le.multi(text, targets, "delete")
+        self.apply(text, new, cursor=map_through(DocumentMirror.hunks(text, new), targets[0]))
+
+    def op_paste(self, args):
+        """:Lily paste — after the item at the cursor; music copied here keeps
+        its pitches whatever the octave marks around it."""
+        text, off, _m = self._text_and_cursor()
+        board = self.clipboard_get()
+        if self._clip and (not board or board == self._clip[0]):
+            fragment, pitches = self._clip
+        elif board.strip():
+            fragment, pitches = board.strip(), None
+        else:
+            raise EditError("nothing to paste")
+        items = self.items(text)
+        if pitches is not None and items:
+            it = self._item_at(text, off, items)
+            new, start, end = le.paste(text, it.pos, fragment, pitches)
+        else:   # text from elsewhere: as it is, after the item
+            at = le._item_end(text, self._item_at(text, off, items)) if items else off
+            pre = "" if at == 0 or text[at - 1].isspace() else " "
+            new = text[:at] + pre + fragment + text[at:]
+            start, end = at + len(pre), at + len(pre) + len(fragment)
+        self.apply(text, new, select=(start, max(start, end - 1)))
+
+    def op_selectall(self, args):
+        """:Lily selectall — the music of the passage the cursor is in (the
+        braces it is inside at the top level, e.g. the soprano's variable)."""
+        text, off, _m = self._text_and_cursor()
+        lo, hi = _top_block(text, off)
+        items = [it for it, _w, _c in self.items(text) if lo <= it.pos < hi]
+        if not items:
+            lo, hi = 0, len(text)
+            items = [it for it, _w, _c in self.items(text)]
+        if not items:
+            raise EditError("no music here")
+        a = items[0].pos if text[items[0].pos] != ">" else text.rfind("<", 0, items[0].pos)
+        b = max(items[-1].pos, items[-1].end - 1)
+        nm = DocumentMirror(text)
+        self.backend.set_selection(nm.position(a), nm.position(b))
 
     def op_markdir(self, args):
         """:Lily markdir up|down|auto — put the mark at the cursor above or
@@ -593,3 +667,32 @@ class EditOps:
         if text[target] == ">":
             target = text.rfind("<", 0, target)
         self.backend.set_cursor(*m.position(target))
+
+
+def _top_block(text: str, off: int) -> tuple[int, int]:
+    """The outermost { … } around off (strings and comments skipped);
+    the whole text if there is none."""
+    stack: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "%":
+            if text.startswith("%{", i):
+                j = text.find("%}", i + 2)
+                i = n if j < 0 else j + 2
+            else:
+                j = text.find("\n", i)
+                i = n if j < 0 else j
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "{":
+            stack.append(i)
+        elif c == "}" and stack:
+            s = stack.pop()
+            if not stack and s <= off <= i:
+                return s, i + 1
+        i += 1
+    return 0, n

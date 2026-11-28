@@ -200,6 +200,12 @@ class NvimBackend(EditorBackend):
                            h.text.split("\n")])
         self.client.lua("lilydesk_apply(...)", self.buf, packed)
 
+    def undo(self) -> None:
+        self.client.call("nvim_command", "undo")
+
+    def redo(self) -> None:
+        self.client.call("nvim_command", "redo")
+
     def cursor(self):
         return self._cursor
 
