@@ -69,6 +69,13 @@ class EngraveTest(unittest.TestCase):
         heads = sorted({g.moment for g in self.smap.grobs if g.type == "NoteHead" and g.moment is not None})
         self.assertEqual(ons, heads)
 
+    def test_every_score_gets_midi(self):
+        # No \midi block: Play still has something to play.
+        res = engrave('\\version "2.24.0"\n\\relative c\' { c4 d e f g1 }\n')
+        self.assertTrue(res.ok, res.log[-500:])
+        self.assertTrue(res.midi)
+        self.assertTrue(res.pdf)
+
     def test_pitch_name(self):
         self.assertEqual(pitch_name(2, -0.5, 0), "es'")
         self.assertEqual(pitch_name(5, -0.5, -1), "as")

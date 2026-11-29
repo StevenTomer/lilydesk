@@ -211,7 +211,14 @@ It plays to MIDI ▸ Output: the **built-in synth** (FluidSynth with a General
 MIDI soundfont, started when first needed; on Fedora `dnf install
 fluidsynth fluid-soundfont-gm`, on Debian/Ubuntu `apt install fluidsynth
 fluid-soundfont-gm`; on Windows, Windows' own GS synth) or a MIDI port,
-such as a keyboard's own sounds.
+such as a keyboard's own sounds. Every score plays, also one without a
+`\midi` block.
+
+Beside ▶ and ■, the position bar shows how far through it is (time, and
+the bar number). Click or drag it to go elsewhere, playing on from there;
+⏮ (Home in the score, `:Lily rewind`) goes back to the beginning, and
+`:Lily seek 12` to bar 12. After a stop or a seek, Play carries on from
+there; once you move the cursor, Play starts at the cursor again.
 
 **Note entry**: choose your keyboard in MIDI ▸ Input. Each note or chord
 you play (keys held together are one chord, so it may be spread a little)

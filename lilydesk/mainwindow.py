@@ -725,6 +725,7 @@ class MainWindow(QMainWindow):
                 self.links[buf] = ScoreLink(res, smap)
             if buf == self.buf:
                 self.score.show_result(res.pdf, smap)
+                self.midi.refresh()
                 self._on_cursor(*self.backend.cursor(), scroll=False)
         msg = f"Engraved in {res.seconds:.1f} s" if res.ok else "Engraving failed"
         if errors:

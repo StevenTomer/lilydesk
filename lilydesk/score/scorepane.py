@@ -65,6 +65,7 @@ def entry_command(ev) -> str | None:
         K.Key_Delete: "delete", K.Key_Backspace: "delete",
         K.Key_R: "rest",
         K.Key_Space: "play",
+        K.Key_Home: "rewind",
         K.Key_N: "enternotes",
     }
     if key in simple and not alt:

@@ -118,7 +118,9 @@ class RenderService(QObject):
         # One settings file including the others: LilyPond 2.24 keeps only the
         # last -dinclude-settings option.
         settings = os.path.join(job_dir, "lilydesk-settings.ly")
-        parts = ["scoremap.ly"] + (["window.ly"] if window else [])
+        # midi.ly: MIDI for every score, also without a \midi block (for
+        # Play), as in AndroLily; not for a quick preview of a few bars.
+        parts = ([] if window else ["midi.ly"]) + ["scoremap.ly"] + (["window.ly"] if window else [])
         with open(settings, "w", encoding="utf-8") as f:
             for name in parts:
                 path = os.path.join(LYFILES, name).replace("\\", "/")
