@@ -101,6 +101,12 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(self.score_box)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        # Playback (its own bar), then the edit bar, above the score.
+        self.playbar = QToolBar("Playback bar")
+        self.playbar.setObjectName("playbar")
+        self.playbar.setIconSize(QSize(22, 22))
+        self.playbar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        lay.addWidget(self.playbar)
         self.scorebar = QToolBar("Score edit bar")
         self.scorebar.setObjectName("scorebar")
         self.scorebar.setIconSize(QSize(22, 22))
@@ -167,14 +173,6 @@ class MainWindow(QMainWindow):
         self.addAction(self.act_switch)
         self.act_settings = QAction("Score settings…", self, triggered=self.open_settings)
         self.act_settings.setToolTip("Title, composer…, paper and staff size\n:Lily settings")
-        tb = QToolBar("Engrave")
-        tb.setObjectName("main")
-        tb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        tb.addAction(self.act_render)
-        self.addToolBar(tb)
-        for w in tb.findChildren(type(tb.widgetForAction(self.act_render))):
-            w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.toolbar = tb
 
         # WYSIWYG editing: :Lily commands, the context bar, score keys.
         self.ops = EditOps(backend, self._flash)
@@ -315,9 +313,11 @@ class MainWindow(QMainWindow):
         self.keypad_menu = m.addMenu("Keypad")
         self._fill_keypad_menu()
         self.keypad.changed.connect(self._fill_keypad_menu)
-        tba = self.toolbar.toggleViewAction()
-        tba.setText("Engrave button")
-        m.addAction(tba)
+        pba = self.playbar.toggleViewAction()
+        pba.setText("Playback bar above the score")
+        pba.toggled.connect(lambda on: QSettings().setValue("view/playbar", on))
+        self.playbar.setVisible(QSettings().value("view/playbar", True, bool))
+        m.addAction(pba)
         sba = self.scorebar.toggleViewAction()
         sba.setText("Edit bar above the score")
         sba.toggled.connect(lambda on: QSettings().setValue("view/scorebar", on))
@@ -349,8 +349,9 @@ class MainWindow(QMainWindow):
     def _build_scorebar(self):
         self._scorebar_actions = []
         for a in self.midi.scorebar_actions():
-            self.scorebar.addAction(a)
-        self.scorebar.addSeparator()
+            self.playbar.addAction(a)
+        for w in self.playbar.findChildren(QWidget):
+            w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.scorebar.addAction(self.act_select)
         self.scorebar.addAction(self.act_enter)
         self.scorebar.addSeparator()

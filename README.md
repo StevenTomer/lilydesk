@@ -203,7 +203,7 @@ it starts, which LilyPond's own `showLastLength` doesn't.
 
 ## MIDI
 
-**Playback**: ▶ on the edit bar, Space in the score, Ctrl+Shift+Space
+**Playback**: ▶ on the playback bar (above the edit bar), Space in the score, Ctrl+Shift+Space
 anywhere, or `:Lily play` plays the score from the note at the cursor
 (MIDI ▸ Play from the start, `:Lily play start`); the same again stops
 (`:Lily stop`). The notes sounding are outlined in green and kept in view.
@@ -214,7 +214,7 @@ fluid-soundfont-gm`; on Windows, Windows' own GS synth) or a MIDI port,
 such as a keyboard's own sounds. Every score plays, also one without a
 `\midi` block.
 
-Beside ▶ and ■, the position bar shows how far through it is (time, and
+Beside ▶ and ■, the position slider shows how far through it is (time, and
 the bar number). Click or drag it to go elsewhere, playing on from there;
 ⏮ (Home in the score, `:Lily rewind`) goes back to the beginning, and
 `:Lily seek 12` to bar 12. After a stop or a seek, Play carries on from
