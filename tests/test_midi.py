@@ -39,6 +39,26 @@ class MidiFileTest(unittest.TestCase):
         self.assertEqual(m.index_at(1536), 2)
         self.assertTrue(m.events[0].is_note_on and not m.events[1].is_note_on)
 
+    def test_tempo_change_while_playing(self):
+        import time
+        from lilydesk.midi.service import Player
+        from lilydesk.midi.smf import Event, Tempo
+        # A note-on every eighth at quarter = 60: every half second.
+        m = MidiFile(384, [Event(192 * i, bytes([0x90, 60, 64])) for i in range(6)], [Tempo(0, 1_000_000)])
+        sent = []
+        p = Player(lambda d: sent.append((time.monotonic(), d)) if d[0] == 0x90 else None)
+        t0 = time.monotonic()
+        p.play(m)
+        time.sleep(0.75)                 # two notes (0, 0.5 s) played
+        p.set_speed(2.0)                 # then twice as fast: 0.25 s apart
+        while p.playing():
+            time.sleep(0.01)
+        times = [t - t0 for t, _d in sent]
+        self.assertEqual(len(times), 6)
+        self.assertAlmostEqual(times[2], 0.875, delta=0.06)   # 0.75 + (1.0 - 0.75 s of score) / 2
+        self.assertAlmostEqual(times[5] - times[2], 0.75, delta=0.06)
+        p.set_speed(1.0)
+
     def test_durations(self):
         self.assertEqual(duration_length("4."), Fraction(3, 8))
         self.assertEqual(duration_length("8*2/3"), Fraction(1, 12))

@@ -107,8 +107,9 @@ class Player(QObject):
         self.speed = 1.0
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self._t0 = 0.0
-        self._start_s = 0.0
+        # (clock time, score seconds reached then, speed): replaced whole, so
+        # the player thread always reads a consistent one.
+        self._anchor = (0.0, 0.0, 1.0)
         self._done = False
 
     def playing(self) -> bool:
@@ -118,13 +119,21 @@ class Player(QObject):
         self.stop()
         self.midi = midi
         tick = min(midi.tick_of(start), midi.last_tick)
-        self._start_s = midi.seconds(tick)
         self._stop.clear()
         self._done = False
         self._thread = threading.Thread(target=self._run, args=(midi, tick), daemon=True,
                                         name="lilydesk-player")
-        self._t0 = time.monotonic()
+        self._anchor = (time.monotonic(), midi.seconds(tick), self.speed)
         self._thread.start()
+
+    def set_speed(self, speed: float) -> None:
+        """Faster (>1) or slower, from now on, also while playing."""
+        speed = max(0.05, float(speed))
+        now = time.monotonic()
+        t0, s0, old = self._anchor
+        if self.playing():
+            self._anchor = (now, s0 + (now - t0) * old, speed)
+        self.speed = speed
 
     def _run(self, midi: MidiFile, tick: int) -> None:
         # The instruments, controllers and tempo of the music before the start.
@@ -132,11 +141,11 @@ class Player(QObject):
         for ev in midi.events[:i0]:
             if ev.status & 0xF0 in (0xB0, 0xC0, 0xE0):
                 self.send(ev.data)
-        start_s, t0, speed = self._start_s, self._t0, self.speed
         for ev in midi.events[i0:]:
-            due = t0 + (midi.seconds(ev.tick) - start_s) / speed
+            ev_s = midi.seconds(ev.tick)
             while True:
-                wait = due - time.monotonic()
+                t0, s0, speed = self._anchor        # the tempo may change meanwhile
+                wait = t0 + (ev_s - s0) / speed - time.monotonic()
                 if self._stop.wait(min(wait, 0.05)) if wait > 0 else self._stop.is_set():
                     self._silence()
                     return
@@ -162,7 +171,8 @@ class Player(QObject):
         """The moment playing now."""
         if not self.playing() or self.midi is None:
             return None
-        s = self._start_s + (time.monotonic() - self._t0) * self.speed
+        t0, s0, speed = self._anchor
+        s = s0 + (time.monotonic() - t0) * speed
         return self.midi.moment(self.midi.tick_at(s))
 
 

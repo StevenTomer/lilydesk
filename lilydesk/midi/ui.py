@@ -9,8 +9,8 @@ import os
 
 from PyQt6.QtCore import QObject, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QSlider, QStyle, QStyleOptionSlider,
-                             QWidget, QWidgetAction)
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QSlider, QSizePolicy, QSpinBox, QStyle,
+                             QStyleOptionSlider, QToolButton, QWidget, QWidgetAction)
 
 from .service import BUILTIN, MidiService
 from .smf import MidiFile
@@ -65,6 +65,34 @@ def _clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def _quarter_equals(palette, height: int, dpr: float = 1.0):
+    """"♩ =" drawn (fonts that lack ♩ borrow a colour emoji one)."""
+    from PyQt6.QtCore import QPointF, QRectF
+    from PyQt6.QtGui import QPainter, QPen, QPixmap
+    h = max(14, height + 4)
+    w = int(h * 1.5)
+    pm = QPixmap(int(w * dpr), int(h * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    fg = palette.windowText().color()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(fg)
+    head_y = h * 0.78
+    p.save()
+    p.translate(h * 0.24, head_y)
+    p.rotate(-22)
+    p.drawEllipse(QPointF(0, 0), h * 0.17, h * 0.12)
+    p.restore()
+    p.setPen(QPen(fg, max(1.0, h / 14)))
+    stem_x = h * 0.24 + h * 0.155
+    p.drawLine(QPointF(stem_x, head_y - h * 0.04), QPointF(stem_x, h * 0.12))
+    p.drawText(QRectF(h * 0.55, 0, w - h * 0.55, h), Qt.AlignmentFlag.AlignCenter, "=")
+    p.end()
+    return pm
+
+
 class MidiControls(QObject):
     def __init__(self, win):
         super().__init__(win)
@@ -117,28 +145,93 @@ class MidiControls(QObject):
         # The position bar: how far through, click or drag to go there.
         self.slider = JumpSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 1000)
-        self.slider.setFixedWidth(180)
+        self.slider.setMinimumWidth(60)
+        self.slider.setMaximumWidth(400)
+        self.slider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.slider.setToolTip("Where playback is: click or drag to go to another place\n:Lily seek <bar>")
         self.slider.sliderPressed.connect(lambda: setattr(self, "_dragging", True))
         self.slider.sliderMoved.connect(self._slider_moved)
         self.slider.sliderReleased.connect(self._slider_released)
         self.time_label = QLabel()
-        self.time_label.setMinimumWidth(150)
+        self.time_label.setMinimumWidth(self.time_label.fontMetrics().horizontalAdvance("00:00 / 00:00 · bar 000"))
         box = QWidget()
+        box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lay = QHBoxLayout(box)
         lay.setContentsMargins(4, 0, 6, 0)
         lay.setSpacing(6)
         lay.addWidget(self.slider)
         lay.addWidget(self.time_label)
+        # The playback tempo: the score's, faster or slower (the whole
+        # performance scales, tempo changes and all).
+        tempo_label = QLabel()
+        tempo_label.setPixmap(_quarter_equals(win.palette(), tempo_label.fontMetrics().height(),
+                                              tempo_label.devicePixelRatioF()))
+        tempo_label.setToolTip("Playback tempo (quarter notes a minute)")
+        self.tempo = QSpinBox()
+        self.tempo.setRange(10, 400)
+        self.tempo.setAccelerated(True)
+        self.tempo.setKeyboardTracking(False)      # typed: applied on Enter or leaving the box
+        self.tempo.setToolTip("Playback tempo, quarter notes a minute (the score itself is not changed)\n"
+                              ":Lily tempo 80, :Lily tempo score")
+        self.tempo.valueChanged.connect(self._tempo_changed)
+        self.tempo_reset = QToolButton()
+        self.tempo_reset.setText("\u21ba")
+        self.tempo_reset.setToolTip("Back to the score's tempo")
+        self.tempo_reset.setAutoRaise(True)
+        self.tempo_reset.clicked.connect(lambda: self.set_speed(1.0))
+        self.tempo_reset.setEnabled(False)
+        lay.addSpacing(8)
+        lay.addWidget(tempo_label)
+        lay.addWidget(self.tempo)
+        lay.addWidget(self.tempo_reset)
         self.act_position = QWidgetAction(win)
         self.act_position.setDefaultWidget(box)
         win.backend.on_cursor.append(self._on_text_cursor)
 
         self.commands = {"play": self._cmd_play, "stop": lambda _a: self.stop(),
-                         "rewind": lambda _a: self.seek(Fraction(0)), "seek": self._cmd_seek}
+                         "rewind": lambda _a: self.seek(Fraction(0)), "seek": self._cmd_seek,
+                         "tempo": self._cmd_tempo}
         for name, fn in self.commands.items():
             win.backend.register_command(name, fn)
+
+    # -- tempo -----------------------------------------------------------------
+    def _score_bpm(self) -> float | None:
+        mf = self._midi_file()
+        if mf is None or not mf.tempos:
+            return None
+        return 60_000_000 / mf.tempos[0].us_per_quarter
+
+    def set_speed(self, speed: float):
+        self.midi.player.set_speed(speed)
+        self._show_tempo()
+        self._show_position(self.midi.player.position() or self.resume)
+
+    def _show_tempo(self):
+        bpm = self._score_bpm()
+        self.tempo.setEnabled(bpm is not None)
+        if bpm is None:
+            return
+        self.tempo.blockSignals(True)
+        self.tempo.setValue(round(bpm * self.midi.player.speed))
+        self.tempo.blockSignals(False)
+        self.tempo_reset.setEnabled(abs(self.midi.player.speed - 1.0) > 1e-6)
+        self.tempo_reset.setToolTip(f"Back to the score's tempo (\u2669 = {round(bpm)})")
+
+    def _tempo_changed(self, value: int):
+        bpm = self._score_bpm()
+        if bpm:
+            self.set_speed(1.0 if value == round(bpm) else value / bpm)
+
+    def _cmd_tempo(self, args):
+        """:Lily tempo 80 | score — the playback tempo (quarters a minute)."""
+        if args and args[0] == "score":
+            self.set_speed(1.0)
+            return
+        try:
+            self.tempo.setValue(int(args[0]))
+        except (IndexError, ValueError):
+            self.win.status.setText("e.g. :Lily tempo 80 (quarter notes a minute), :Lily tempo score")
 
     def _cmd_seek(self, args):
         """:Lily seek <bar> — playback goes to the start of that bar."""
@@ -316,7 +409,8 @@ class MidiControls(QObject):
         secs = mf.seconds(min(mf.tick_of(moment), mf.last_tick))
         if not self._dragging:
             self.slider.setValue(int(1000 * secs / total))
-        self.time_label.setText(f"{_clock(secs)} / {_clock(total)} · bar {self._bar_of(moment)}")
+        sp = self.midi.player.speed            # times as they sound at this tempo
+        self.time_label.setText(f"{_clock(secs / sp)} / {_clock(total / sp)} · bar {self._bar_of(moment)}")
 
     def _moment_at_slider(self, v: int) -> Fraction | None:
         mf = self._midi_file()
@@ -328,7 +422,8 @@ class MidiControls(QObject):
         m = self._moment_at_slider(v)
         if m is not None:
             mf = self._midi_file()
-            self.time_label.setText(f"{_clock(v / 1000 * mf.length)} / {_clock(mf.length)}"
+            sp = self.midi.player.speed
+            self.time_label.setText(f"{_clock(v / 1000 * mf.length / sp)} / {_clock(mf.length / sp)}"
                                     f" · bar {self._bar_of(m)}")
 
     def _slider_released(self):
@@ -351,6 +446,7 @@ class MidiControls(QObject):
 
     def refresh(self):
         """After an engraving: the bar's length and place."""
+        self._show_tempo()
         if not self.midi.player.playing():
             self._show_position(self.resume)
 

@@ -223,6 +223,11 @@ the bar number). Click or drag it to go elsewhere, playing on from there;
 `:Lily seek 12` to bar 12. After a stop or a seek, Play carries on from
 there; once you move the cursor, Play starts at the cursor again.
 
+The tempo box (♩ =) plays faster or slower than the score's tempo, also
+while playing: type a number or use its arrows; the whole performance
+scales, tempo changes and all, and the score itself isn't changed. ↺ goes
+back to the score's tempo (`:Lily tempo 80`, `:Lily tempo score`).
+
 **Note entry**: choose your keyboard in MIDI ▸ Input. Each note or chord
 you play (keys held together are one chord, so it may be spread a little)
 goes in after the cursor at the entry duration, spelled for the key
