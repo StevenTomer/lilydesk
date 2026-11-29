@@ -65,12 +65,37 @@ def _clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def _keyboard_icon(palette) -> QIcon:
+    """A few piano keys: the MIDI keyboard input button."""
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QPainter, QPen, QPixmap
+    icon = QIcon()
+    fg = palette.windowText().color()
+    for size in (16, 22, 32, 48):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(size / 24, size / 24)
+        p.setPen(QPen(fg, 1.3))
+        p.setBrush(palette.base().color())
+        p.drawRoundedRect(QRectF(2, 5, 20, 15), 1.5, 1.5)
+        for x in (7, 12, 17):
+            p.drawLine(QRectF(x, 5, 0, 15).topLeft(), QRectF(x, 5, 0, 15).bottomLeft())
+        p.setBrush(fg)
+        for x in (5.5, 10.5, 15.5):
+            p.drawRect(QRectF(x, 5, 3, 8.5))
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
 def _quarter_equals(palette, height: int, dpr: float = 1.0):
     """"♩ =" drawn (fonts that lack ♩ borrow a colour emoji one)."""
     from PyQt6.QtCore import QPointF, QRectF
     from PyQt6.QtGui import QPainter, QPen, QPixmap
     h = max(14, height + 4)
-    w = int(h * 1.5)
+    w = int(h * 1.05)
     pm = QPixmap(int(w * dpr), int(h * dpr))
     pm.setDevicePixelRatio(dpr)
     pm.fill(Qt.GlobalColor.transparent)
@@ -88,7 +113,7 @@ def _quarter_equals(palette, height: int, dpr: float = 1.0):
     p.setPen(QPen(fg, max(1.0, h / 14)))
     stem_x = h * 0.24 + h * 0.155
     p.drawLine(QPointF(stem_x, head_y - h * 0.04), QPointF(stem_x, h * 0.12))
-    p.drawText(QRectF(h * 0.55, 0, w - h * 0.55, h), Qt.AlignmentFlag.AlignCenter, "=")
+    p.drawText(QRectF(h * 0.5, 0, w - h * 0.5, h), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "=")
     p.end()
     return pm
 
@@ -127,14 +152,20 @@ class MidiControls(QObject):
         self.act_stop.setToolTip("Stop playing\n:Lily stop")
         self.act_stop.triggered.connect(self.stop)
         self.act_stop.setEnabled(False)
-        self.act_entry = QAction("Enter notes from the MIDI keyboard", win, checkable=True)
+        self.act_entry = QAction(_keyboard_icon(win.palette()), "MIDI keyboard input", win, checkable=True)
         self.act_entry.setChecked(self.midi.entry)
-        self.act_entry.setToolTip("Each note or chord played goes in after the cursor, at the\n"
-                                  "entry duration (in the editor or the score)\n:Lily keys 60 64 67")
+        self.act_entry.setToolTip("MIDI keyboard input (on/off): each note or chord played goes in after\n"
+                                  "the cursor at the entry duration; in Select mode with the cursor on a\n"
+                                  "note, it replaces that note and moves on to the next\n"
+                                  ":Lily keys 60 64 67, :Lily repitch 60")
         self.act_entry.toggled.connect(self.midi.set_entry)
-        self.act_thru = QAction("Play the keyboard through the output (MIDI thru)", win, checkable=True)
+        self.act_thru = QAction(QIcon.fromTheme("audio-volume-high",
+                                                style.standardIcon(QStyle.StandardPixmap.SP_MediaVolume)),
+                                "Sound the keyboard through the output (MIDI thru)", win, checkable=True)
         self.act_thru.setChecked(self.midi.thru)
-        self.act_thru.setToolTip("For a keyboard without its own sound")
+        self.act_thru.setToolTip("Sound the keyboard through the output (MIDI thru): notes played on the\n"
+                                 "MIDI keyboard sound on MIDI ▸ Output (the built-in synth or a port),\n"
+                                 "for a keyboard without its own sound\n:Lily thru [on|off]")
         self.act_thru.toggled.connect(self.midi.set_thru)
 
         self.act_rewind = QAction(QIcon.fromTheme("media-skip-backward",
@@ -181,17 +212,24 @@ class MidiControls(QObject):
         self.tempo_reset.setAutoRaise(True)
         self.tempo_reset.clicked.connect(lambda: self.set_speed(1.0))
         self.tempo_reset.setEnabled(False)
-        lay.addSpacing(8)
-        lay.addWidget(tempo_label)
-        lay.addWidget(self.tempo)
-        lay.addWidget(self.tempo_reset)
+        lay.addSpacing(10)
+        tempo_box = QHBoxLayout()
+        tempo_box.setSpacing(2)               # "♩ =" right by its number
+        tempo_box.addWidget(tempo_label)
+        tempo_box.addWidget(self.tempo)
+        tempo_box.addWidget(self.tempo_reset)
+        lay.addLayout(tempo_box)
         self.act_position = QWidgetAction(win)
         self.act_position.setDefaultWidget(box)
         win.backend.on_cursor.append(self._on_text_cursor)
 
         self.commands = {"play": self._cmd_play, "stop": lambda _a: self.stop(),
                          "rewind": lambda _a: self.seek(Fraction(0)), "seek": self._cmd_seek,
-                         "tempo": self._cmd_tempo}
+                         "tempo": self._cmd_tempo,
+                         "thru": lambda a: self.act_thru.setChecked(a[0] == "on" if a and a[0] in ("on", "off")
+                                                                    else not self.act_thru.isChecked()),
+                         "midiinput": lambda a: self.act_entry.setChecked(
+                             a[0] == "on" if a and a[0] in ("on", "off") else not self.act_entry.isChecked())}
         for name, fn in self.commands.items():
             win.backend.register_command(name, fn)
 
@@ -296,11 +334,15 @@ class MidiControls(QObject):
                    "None")
 
     def scorebar_actions(self):
-        return [self.act_rewind, self.act_play, self.act_stop, self.act_position]
+        return [self.act_rewind, self.act_play, self.act_stop, self.act_position, None,
+                self.act_entry, self.act_thru]
 
     # -- step entry ----------------------------------------------------------
     def _on_chord(self, keys):
-        self.win.run_op("keys " + " ".join(str(k) for k in keys))
+        piano = getattr(self.win, "piano", None)
+        if piano is not None:
+            piano.show_keys(keys)
+        self.win.enter_keys(keys)
 
     # -- playback ------------------------------------------------------------
     def toggle(self):

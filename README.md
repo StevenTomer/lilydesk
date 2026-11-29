@@ -153,7 +153,7 @@ come and switches to Enter notes.
 | `mark staccato` / `accent` / `p` / `mf` / `tie` / `slur-start` … | toggle a mark |
 | `slur`, `cresc`, `decresc` | over the selection (or start one here) |
 | `tuplet 3/2`, `grace`, `ottava 1` | wrap the selection |
-| `key d major`, `time 3/4`, `clef bass`, `bar "|."`, `tempo 4=96`, `text "dolce"` | changes here |
+| `key d major`, `time 3/4`, `clef bass`, `bar "|."`, `tempo 4=96`, `text "dolce" [below] [bold] [italic]` | changes here (the Lines page's text button asks for the words, above or below, bold or italic) |
 | `transpose c d`, `rel2abs` | the selection, or the whole file |
 | `format`, `indent` | reformat / re-indent the file (python-ly, like Frescobaldi) |
 | `up`, `down`, `markdir auto` | the mark at the cursor above / below / either |
@@ -228,14 +228,25 @@ while playing: type a number or use its arrows; the whole performance
 scales, tempo changes and all, and the score itself isn't changed. ↺ goes
 back to the score's tempo (`:Lily tempo 80`, `:Lily tempo score`).
 
-**Note entry**: choose your keyboard in MIDI ▸ Input. Each note or chord
-you play (keys held together are one chord, so it may be spread a little)
-goes in after the cursor at the entry duration, spelled for the key
-signature and at the octave you played, in `\relative` music too
-(`:Lily keys 60 64 67` does the same). It works whether Vim or the score
-has the focus. A keyboard chosen once is connected again whenever it's
-plugged in. MIDI thru plays the keyboard through the output, for one
-without its own sound.
+**Note entry**: choose your keyboard in MIDI ▸ Input, and switch keyboard
+input on or off with the keyboard button on the playback bar (MIDI ▸ MIDI
+keyboard input, `:Lily midiinput on|off`). Each note or chord you play
+(keys held together are one chord, so it may be spread a little) goes in
+after the cursor at the entry duration, spelled for the key signature and
+at the octave you played, in `\relative` music too (`:Lily keys 60 64
+67`). In **Select** mode with the cursor on a note, chord or rest (or with
+notes selected), what you play **replaces** it instead, keeping its
+duration and marks, and the cursor moves on to the next, so you can play
+over a passage note by note (`:Lily repitch 60`). It works whether Vim or
+the score has the focus. A keyboard chosen once is connected again
+whenever it's plugged in. The speaker button (MIDI thru, `:Lily thru`)
+sounds what you play through MIDI ▸ Output, for a keyboard without its own
+sound.
+
+**Piano**: the Piano dock (View or MIDI ▸ Piano) is an on-screen keyboard,
+C2 to C7: a click enters that note just as a MIDI keyboard's would (and
+sounds it), Shift+click adds it to the chord at the cursor (`:Lily addkeys
+64`). The playback bar can be hidden from the MIDI or View menu.
 
 Music that is made relative where it is used, as in
 `Sop = \relative c'' { \keepWithTag #'S \AllMeasures }`, is read the way

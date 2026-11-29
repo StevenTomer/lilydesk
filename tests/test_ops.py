@@ -13,6 +13,42 @@ def at(text, needle, k=0):
     return DocumentMirror(text).position(off)
 
 
+class Replace(unittest.TestCase):
+    T = "m = \\relative c'' { \\key d \\major g4-. a b r c }\n"
+
+    def run_at(self, needle, line):
+        be = FakeBackend(self.T)
+        be.set_cursor(*at(self.T, needle))
+        ops = EditOps(be)
+        ops.register()
+        ops.run(line)
+        return be
+
+    def test_repitch_keeps_duration_and_marks_and_moves_on(self):
+        be = self.run_at("g4", "repitch 66")               # F sharp 4 for g'
+        self.assertIn("{ \\key d \\major fis,4-. a b r c }", be.text())
+        m = DocumentMirror(be.text())
+        self.assertEqual(be.text()[m.offset(*be.cursor())], "a")
+
+    def test_repitch_a_chord_and_a_rest(self):
+        be = self.run_at("b r", "repitch 62 66 69")
+        self.assertIn("a <d, fis a> r c'", be.text())
+        be = self.run_at("r c", "repitch 69")
+        self.assertIn("b a c }", be.text())
+
+    def test_on_an_item(self):
+        be = FakeBackend(self.T)
+        ops = EditOps(be)
+        be.set_cursor(*at(self.T, "a b"))
+        self.assertTrue(ops.item_at_cursor())
+        be.set_cursor(*at(self.T, " }"))
+        self.assertFalse(ops.item_at_cursor())
+
+    def test_addkeys(self):
+        be = self.run_at("a b", "addkeys 73")
+        self.assertIn("<a cis>", be.text())
+
+
 class Navigation(unittest.TestCase):
     T = "S = \\relative c'' {\n  g4 a b c\n}\nB = \\relative c { c1 }\n"
 

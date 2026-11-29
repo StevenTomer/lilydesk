@@ -161,8 +161,8 @@ def catalog() -> dict[str, Cmd]:
             menu=[(t, f"time {t}") for t in TIMES] + [None, ("Other…", "?time")]))
     add(Cmd("add.tempo", "Tempo mark here…", "Insert", ("draw", "tempo"), None, "item",
             ask=("Tempo", 'Tempo (e.g. 4=96, or "Allegro" 4=120)', "tempo {}", False)))
-    add(Cmd("add.text", "Text above the note… (dolce, rit.)", "Insert", ("t", "Abc", {"italic": 1}),
-            None, "item", ask=("Text", "Text above the note", "text {}", True)))
+    add(Cmd("add.text", "Text at the note… (dolce, rit.): above or below, bold or italic", "Insert",
+            ("t", "Abc", {"italic": 1}), None, "item", ask=("Text", "Text at the note", "text {}", True)))
 
     # The mark the cursor is on (click "mf" or "rit." in the score).
     add(Cmd("dir.up", "Put the mark above the staff", "Selected mark",
@@ -418,6 +418,13 @@ class Keypad(QObject):
 
     # -- running ---------------------------------------------------------------
     def run(self, cmd: Cmd) -> None:
+        if cmd.id == "add.text":
+            dlg = TextDialog(self.window)
+            if dlg.exec():
+                line = dlg.command()
+                if line:
+                    self.command.emit(line)
+            return
         if cmd.ask:
             title, prompt, template, quote = cmd.ask
             start = cmd.initial(self.ctx) if (cmd.initial and self.ctx) else ""
@@ -726,3 +733,54 @@ class KeypadDialog(QDialog):
         self.config.cell = self.cell.value()
         self.config.follow = self.follow.isChecked()
         self.accept()
+
+
+class TextDialog(QDialog):
+    """Words at a note: above or below the staff, bold and/or italic (the
+    choices are kept for next time)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QRadioButton
+        self.setWindowTitle("Text at the note")
+        st = QSettings()
+        self.words = QLineEdit()
+        self.words.setPlaceholderText("dolce, rit., a tempo…")
+        self.above = QRadioButton("Above")
+        self.below = QRadioButton("Below")
+        (self.below if st.value("text/below", False, bool) else self.above).setChecked(True)
+        self.bold = QCheckBox("Bold")
+        self.italic = QCheckBox("Italic")
+        self.bold.setChecked(st.value("text/bold", False, bool))
+        self.italic.setChecked(st.value("text/italic", True, bool))
+        where = QHBoxLayout()
+        where.addWidget(self.above)
+        where.addWidget(self.below)
+        where.addStretch(1)
+        style = QHBoxLayout()
+        style.addWidget(self.bold)
+        style.addWidget(self.italic)
+        style.addStretch(1)
+        form = QFormLayout(self)
+        form.addRow("Words", self.words)
+        form.addRow("Where", where)
+        form.addRow("Style", style)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.words.setFocus()
+
+    def command(self) -> str | None:
+        words = self.words.text().strip()
+        if not words:
+            return None
+        st = QSettings()
+        st.setValue("text/below", self.below.isChecked())
+        st.setValue("text/bold", self.bold.isChecked())
+        st.setValue("text/italic", self.italic.isChecked())
+        quoted = '"' + words.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        flags = ["below" if self.below.isChecked() else "above"]
+        flags += ["bold"] if self.bold.isChecked() else []
+        flags += ["italic"] if self.italic.isChecked() else []
+        return "text " + quoted + " " + " ".join(flags)

@@ -19,6 +19,7 @@ from .edit.ops import EditError, EditOps, before_item
 from .edit import patterns as pt
 from .edit.panels import LyricsPanel, NewScoreDialog, SettingsDialog, templates_dir
 from .edit.patternpad import NewPatternDialog, PatternPad
+from .edit.piano import PianoWidget
 from .edit import lilyedit
 from .editor.backend import EditorBackend
 from .document import DocumentMirror
@@ -222,6 +223,13 @@ class MainWindow(QMainWindow):
         self.lyrics = LyricsPanel(self.backend.text, self._apply_lyrics, self)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.lyrics)
         self.tabifyDockWidget(self.log_dock, self.lyrics)
+        # An on-screen piano for quick entry (dockable, like the keypad pages).
+        self.piano = PianoWidget()
+        self.piano.keyClicked.connect(self._on_piano_key)
+        self.piano_dock = QDockWidget("Piano", self)
+        self.piano_dock.setObjectName("piano")
+        self.piano_dock.setWidget(self.piano)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.piano_dock)
         self.lyrics.hide()
         self.act_lyrics = self.lyrics.toggleViewAction()
         self.act_lyrics.setText("Lyrics")
@@ -300,7 +308,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_log)
 
-        self.midi.build_menu(mb)
+        self.midi_menu = self.midi.build_menu(mb)
 
         m = mb.addMenu("View")
         m.addAction(self.act_switch)
@@ -318,6 +326,12 @@ class MainWindow(QMainWindow):
         pba.toggled.connect(lambda on: QSettings().setValue("view/playbar", on))
         self.playbar.setVisible(QSettings().value("view/playbar", True, bool))
         m.addAction(pba)
+        pia = self.piano_dock.toggleViewAction()
+        pia.setText("Piano (on-screen keyboard)")
+        m.addAction(pia)
+        self.midi_menu.addSeparator()
+        self.midi_menu.addAction(pba)
+        self.midi_menu.addAction(pia)
         sba = self.scorebar.toggleViewAction()
         sba.setText("Edit bar above the score")
         sba.toggled.connect(lambda on: QSettings().setValue("view/scorebar", on))
@@ -342,14 +356,16 @@ class MainWindow(QMainWindow):
 
     # The edit bar above the score: undo…paste, then what changes the item
     # at the cursor. Context-sensitive like the keypad (same commands).
-    SCOREBAR = ["edit.undo", "edit.redo", None, "edit.selectall", "edit.cut", "edit.copy",
-                "edit.paste", None, "step.up", "step.down", "octave.up", "octave.down", None,
+    SCOREBAR = ["edit.copy", "edit.cut", "edit.paste", "edit.undo", "edit.redo", None, "step.up", "step.down", "octave.up", "octave.down", None,
                 "prev", "next", None, "respell", None, "dir.up", "dir.down", "dir.auto"]
 
     def _build_scorebar(self):
         self._scorebar_actions = []
         for a in self.midi.scorebar_actions():
-            self.playbar.addAction(a)
+            if a is None:
+                self.playbar.addSeparator()
+            else:
+                self.playbar.addAction(a)
         for w in self.playbar.findChildren(QWidget):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.scorebar.addAction(self.act_select)
@@ -862,6 +878,27 @@ class MainWindow(QMainWindow):
         else:
             self.backend.focus()
         return True
+
+    def enter_keys(self, keys: list[int], add: bool = False):
+        """Notes played (a MIDI keyboard, the on-screen piano): added to the
+        chord at the cursor (add), or in Select mode with the cursor on a
+        note (or a selection) replacing it and going on to the next, else
+        entered after the cursor."""
+        line = " ".join(str(k) for k in keys)
+        if add:
+            self.run_op("addkeys " + line)
+            return
+        sel = self.backend.selection()
+        if self.act_select.isChecked() and (sel or self.ops.item_at_cursor()):
+            if sel:
+                self.backend.set_cursor(*sel[0])
+            self.run_op("repitch " + line)
+        else:
+            self.run_op("keys " + line)
+
+    def _on_piano_key(self, key: int, shift: bool):
+        self.midi.midi.play_keys([key], ensure=True)
+        self.enter_keys([key], add=shift)
 
     def _enter_at(self, st, x, y, pane):
         """Enter notes: the note on the line or space clicked, after the

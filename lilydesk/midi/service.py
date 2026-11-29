@@ -376,9 +376,14 @@ class MidiService(QObject):
         if was:
             self.playingChanged.emit(False)
 
-    def play_keys(self, keys: list[int], ms: int = 350) -> None:
-        """Sound notes briefly (a note just entered), if there's an output."""
-        if not self.output_id or self.player.playing():
+    def play_keys(self, keys: list[int], ms: int = 350, ensure: bool = False) -> None:
+        """Sound notes briefly (a note just entered), if there's an output
+        (ensure: start the chosen one, e.g. the built-in synth, if needed)."""
+        if self.player.playing():
+            return
+        if ensure and not self.output_id:
+            self._ensure_output()
+        if not self.output_id:
             return
         for k in keys:
             self._send(bytes([0x90, k, 80]))

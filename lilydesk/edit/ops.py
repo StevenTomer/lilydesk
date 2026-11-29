@@ -98,6 +98,7 @@ class EditOps:
             "down": lambda a: self.op_markdir(["down"]),
             "next": lambda a: self.move(1), "prev": lambda a: self.move(-1),
             "extend": lambda a: self.extend(int(a[0]) if a else 1),
+            "repitch": self.op_repitch, "addkeys": self.op_addkeys,
             "header": self.op_header, "paper": self.op_paper, "staffsize": self.op_staffsize,
         }
 
@@ -525,6 +526,59 @@ class EditOps:
             new, start = le.insert(text, it.pos, keys, self.entry_duration, after=True)
         else:
             new, start = le.insert(text, off, keys, self.entry_duration or "4", after=False)
+        self.apply(text, new, cursor=start)
+
+    @staticmethod
+    def _parse_keys(args) -> list[int]:
+        try:
+            keys = sorted({int(a) for a in args})
+        except ValueError:
+            keys = []
+        if not keys or not all(0 <= k < 128 for k in keys):
+            raise EditError("e.g. :Lily repitch 60 64 67 (MIDI key numbers)")
+        return keys
+
+    def item_at_cursor(self) -> bool:
+        """Is the cursor on a note, chord or rest (not between them)?"""
+        text, off, _m = self._text_and_cursor()
+        lo, hi = _top_block(text, off)
+        for it, _w, _e in self.items(text):
+            s = le._item_start(text, it)
+            if lo <= s < hi and s <= off < le._item_end(text, it):
+                return True
+        return False
+
+    def op_repitch(self, args):
+        """:Lily repitch 60 64 — the note, chord or rest at the cursor takes
+        these pitches (its duration and marks stay); then on to the next, so
+        a passage can be played over note by note."""
+        keys = self._parse_keys(args)
+        text, off, _m = self._text_and_cursor()
+        lo, hi = _top_block(text, off)
+        items = [x for x in self.items(text) if lo <= le._item_start(text, x[0]) < hi]
+        it = self._item_at(text, off, items)
+        try:
+            new, start = le.replace_pitches(text, it.pos, keys)
+        except ValueError as e:
+            raise EditError(str(e)) from None
+        # The cursor goes on to the next item of this music.
+        hunks = DocumentMirror.hunks(text, new)
+        start = map_through(hunks, le._item_start(text, it))
+        nlo, nhi = _top_block(new, start)
+        nexts = [le._item_start(new, x[0]) for x in self.items(new)
+                 if start < le._item_start(new, x[0]) < nhi]
+        self.apply(text, new, cursor=nexts[0] if nexts else start)
+
+    def op_addkeys(self, args):
+        """:Lily addkeys 64 — add notes (MIDI keys) to the note or chord at
+        the cursor."""
+        keys = self._parse_keys(args)
+        text, off, _m = self._text_and_cursor()
+        it = self._item_at(text, off)
+        try:
+            new, start = le.add_to_chord(text, it.pos, keys)
+        except ValueError as e:
+            raise EditError(str(e)) from None
         self.apply(text, new, cursor=start)
 
     def op_rest(self, args):

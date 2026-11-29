@@ -899,6 +899,38 @@ def add_to_chord(text, pos, keys):
     return _fix_octaves(text, desired), new_start
 
 
+def replace_pitches(text, pos, keys):
+    """The note, chord or rest at `pos` takes the pitches of `keys` (MIDI
+    keys, spelled for the key there; several: a chord), keeping its
+    duration, marks and ties. Everything else keeps sounding the same.
+    Returns (text, start of the item)."""
+    items = _items(text)
+    it = items[_item_index(text, items, pos)][0]
+    start = _item_start(text, it)
+    before = notes(text)
+    key = key_at(text, pos)
+    spelled = [spell(k, key) for k in sorted(set(keys))]
+    if not spelled:
+        raise ValueError("no notes played")
+    name = _language_writer(text)
+    names = [name(n, a) for n, a, _ in spelled]
+    pitch = names[0] if len(names) == 1 else "<" + " ".join(names) + ">"
+    if text[start] == "<":                    # a chord: all of it
+        close = it.pos if text[it.pos] == ">" else text.index(">", start)
+        lo, hi = start, close + 1
+    elif _is_rest(text, it):
+        if text[start] != "r":
+            raise ValueError("only a note, chord or rest (r) can be replaced")
+        lo, hi = start, start + 1
+    else:
+        n = before[_note_index(before, start)]
+        lo, hi = n.pos, n.end
+    desired = ([x.key() for x in before if x.pos < lo] + [(n, a, o) for n, a, o in spelled]
+               + [x.key() for x in before if x.pos >= hi])
+    text = text[:lo] + pitch + text[hi:]
+    return _fix_octaves(text, desired), start
+
+
 def respell(text, pos):
     """Writes the note at `pos` with its other spelling, keeping its pitch:
     cis <-> des, e -> fes, c -> bis, b -> ces, f -> eis."""
