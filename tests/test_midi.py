@@ -109,3 +109,58 @@ class KeyboardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FluidSynthTest(unittest.TestCase):
+    """The built-in synth in lilydesk's own process (Windows'), sounding
+    into a file here; skipped without libfluidsynth and a soundfont."""
+
+    def test_notes_sound(self):
+        import os
+        import tempfile
+        import time
+        from lilydesk.midi.fluid import FluidSynth, find_library
+        from lilydesk.midi.service import find_soundfont
+        lib, sf = find_library(), find_soundfont()
+        if not lib or not sf:
+            self.skipTest("no libfluidsynth or soundfont")
+        out = os.path.join(tempfile.mkdtemp(), "out.raw")
+        fs = FluidSynth()
+        ok = fs.start(lib, sf, "file", {"audio.file.name": out, "audio.file.type": "raw",
+                                         "audio.file.format": "s16"})
+        self.assertTrue(ok, fs.error)
+        self.assertTrue(fs.version.startswith("2."), fs.version)
+        fs.send(bytes([0xC0, 0]))                    # piano
+        fs.send(bytes([0x90, 60, 100]))
+        fs.send(bytes([0x90, 64, 100]))
+        time.sleep(0.5)
+        fs.send(bytes([0x80, 60, 0]))
+        fs.send(bytes([0x90, 64, 0]))                # a note-on at velocity 0 is a note-off
+        fs.send(bytes([0xE0, 0, 64]))
+        time.sleep(0.2)
+        fs.stop()
+        with open(out, "rb") as f:
+            data = f.read()
+        self.assertGreater(len(data), 44100)         # about 0.7 s of 16-bit stereo or more
+        samples = struct.unpack(f"<{len(data) // 2}h", data[:len(data) // 2 * 2])
+        self.assertGreater(max(abs(s) for s in samples), 1000)
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows' built-in synth")
+    def test_windows_builtin_output_is_fluidsynth(self):
+        from PyQt6.QtWidgets import QApplication
+        from lilydesk.midi.service import BUILTIN, MidiService
+        self.app = QApplication.instance() or QApplication([])
+        svc = MidiService()
+        if svc.fluid_missing():
+            self.skipTest("FluidSynth not downloaded (getfluid.install)")
+        old = svc.settings.value("midi/audio", "", type=str)
+        svc.settings.setValue("midi/audio", "file")      # no sound card on a build machine
+        try:
+            svc.set_output(BUILTIN)
+            self.assertTrue(svc._ensure_output(), svc.fluid.error)
+            self.assertEqual(svc.output_id, BUILTIN)
+            self.assertTrue(svc.fluid.ready)
+            svc.play_keys([60])
+        finally:
+            svc.settings.setValue("midi/audio", old)
+            svc.close()

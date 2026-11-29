@@ -213,7 +213,8 @@ anywhere, or `:Lily play` plays the score from the note at the cursor
 It plays to MIDI ▸ Output: the **built-in synth** (FluidSynth with a General
 MIDI soundfont, started when first needed; on Fedora `dnf install
 fluidsynth fluid-soundfont-gm`, on Debian/Ubuntu `apt install fluidsynth
-fluid-soundfont-gm`; on Windows, Windows' own GS synth) or a MIDI port,
+fluid-soundfont-gm`; on Windows, FluidSynth inside lilydesk, see below)
+or a MIDI port,
 such as a keyboard's own sounds. Every score plays, also one without a
 `\midi` block.
 
@@ -252,6 +253,17 @@ Music that is made relative where it is used, as in
 `Sop = \relative c'' { \keepWithTag #'S \AllMeasures }`, is read the way
 LilyPond reads it, so notes entered into its `\S { … }` phrases get the
 right octaves.
+
+**The built-in synth on Windows** is FluidSynth too, run inside lilydesk
+and played note by note, so playback, MIDI thru and the piano sound at
+once. The first time it's needed, lilydesk offers to download FluidSynth's
+own Windows build (LGPL-2.1, about 3 MB) and the GeneralUser GS soundfont
+by S. Christian Collins (about 31 MB) into `%LOCALAPPDATA%\lilydesk` (also
+MIDI ▸ Get the built-in synth…), each checked against a fixed checksum.
+A FluidSynth installed already (Program Files, Scoop, Chocolatey, PATH) and a
+soundfont in `C:\soundfonts` are used as they are. Until then, or if it
+won't start, lilydesk plays through Windows' own GS synth, which is still
+in MIDI ▸ Output.
 
 Linux MIDI goes through the ALSA sequencer (your user needs access to
 `/dev/snd/seq`, which a desktop login gives), Windows MIDI through WinMM;

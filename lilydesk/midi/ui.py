@@ -6,11 +6,14 @@ import re
 from fractions import Fraction
 
 import os
+import sys
+import threading
 
-from PyQt6.QtCore import QObject, Qt, QTimer
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QSlider, QSizePolicy, QSpinBox, QStyle,
-                             QStyleOptionSlider, QToolButton, QWidget, QWidgetAction)
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMessageBox, QProgressDialog, QSlider,
+                             QSizePolicy, QSpinBox, QStyle, QStyleOptionSlider, QToolButton, QWidget,
+                             QWidgetAction)
 
 from .service import BUILTIN, MidiService
 from .smf import MidiFile
@@ -118,6 +121,24 @@ def _quarter_equals(palette, height: int, dpr: float = 1.0):
     return pm
 
 
+class _Fetch(QObject):
+    """getfluid.install on a thread, telling the GUI how it goes."""
+    progress = pyqtSignal(str, int, int)
+    done = pyqtSignal(str)              # "" or what went wrong
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cancel = False
+
+    def run(self):
+        from . import getfluid
+        try:
+            getfluid.install(lambda w, d, t: self.progress.emit(w, d, t), lambda: self.cancel)
+            self.done.emit("")
+        except Exception as e:          # network, disk, checksum, cancelled
+            self.done.emit(str(e) or type(e).__name__)
+
+
 class MidiControls(QObject):
     def __init__(self, win):
         super().__init__(win)
@@ -126,6 +147,8 @@ class MidiControls(QObject):
         self.midi.status.connect(win.status.setText)
         self.midi.chord.connect(self._on_chord)
         self.midi.playingChanged.connect(self._on_playing)
+        self._offered = False            # the built-in synth's download, once a session
+        self._fetch: _Fetch | None = None
         self._notes: list = []           # (start, end, grob) of the score playing
         self._file: MidiFile | None = None   # the score's MIDI, for the position bar
         self._file_key = None
@@ -166,7 +189,7 @@ class MidiControls(QObject):
         self.act_thru.setToolTip("Sound the keyboard through the output (MIDI thru): notes played on the\n"
                                  "MIDI keyboard sound on MIDI ▸ Output (the built-in synth or a port),\n"
                                  "for a keyboard without its own sound\n:Lily thru [on|off]")
-        self.act_thru.toggled.connect(self.midi.set_thru)
+        self.act_thru.toggled.connect(lambda on: (on and self.offer_fluid(), self.midi.set_thru(on)))
 
         self.act_rewind = QAction(QIcon.fromTheme("media-skip-backward",
                                                   style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipBackward)),
@@ -303,6 +326,11 @@ class MidiControls(QObject):
         self.out_menu.aboutToShow.connect(self._fill_outputs)
         m.addAction(self.act_entry)
         m.addAction(self.act_thru)
+        if sys.platform == "win32":
+            m.addSeparator()
+            a = m.addAction("Get the built-in synth…")
+            a.setToolTip("Download FluidSynth and the GeneralUser GS soundfont for the built-in synth")
+            a.triggered.connect(lambda: self.get_fluid(ask=True))
         if not self.midi.available():
             for a in (self.in_menu.menuAction(), self.out_menu.menuAction()):
                 a.setEnabled(False)
@@ -351,7 +379,67 @@ class MidiControls(QObject):
         else:
             self.play()
 
+    # -- the built-in synth on Windows -----------------------------------------
+    def offer_fluid(self) -> bool:
+        """Before the first sound: if the built-in synth is chosen but not
+        downloaded yet, offer to fetch it (once a session). True if a
+        download has started (the sound waits for it)."""
+        if self._offered or self._fetch is not None or not self.midi.fluid_missing():
+            return self._fetch is not None
+        self._offered = True
+        return self.get_fluid(ask=True)
+
+    def get_fluid(self, ask: bool = True) -> bool:
+        from . import getfluid
+        if self._fetch is not None:
+            return True
+        if ask:
+            box = QMessageBox(QMessageBox.Icon.Question, "Built-in synth",
+                              "lilydesk's built-in synth is FluidSynth with a General MIDI soundfont, "
+                              "sounding at once (Windows' own GS synth lags).\n\n"
+                              f"Download FluidSynth {getfluid.FLUID_VERSION} (LGPL-2.1) and the "
+                              f"GeneralUser GS soundfont by S. Christian Collins ({getfluid.SIZES}), "
+                              f"into {getfluid.data_dir()}?\n\n"
+                              "Until then lilydesk plays through Windows' GS synth.",
+                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self.win)
+            if box.exec() != QMessageBox.StandardButton.Yes:
+                return False
+        self._fetch = f = _Fetch(self)
+        dlg = QProgressDialog("Downloading FluidSynth…", "Cancel", 0, 0, self.win)
+        dlg.setWindowTitle("Built-in synth")
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.canceled.connect(lambda: setattr(f, "cancel", True))
+
+        def progress(what, done, total):
+            dlg.setLabelText(f"Downloading {what}… {done / 1e6:.1f}" + (f" of {total / 1e6:.1f}" if total else "")
+                             + " MB")
+            dlg.setMaximum(max(total, 0))
+            if total:
+                dlg.setValue(min(done, total))
+
+        def finished(err):
+            dlg.close()
+            self._fetch = None
+            if err:
+                if err != "cancelled":
+                    QMessageBox.warning(self.win, "Built-in synth", f"The download didn't finish: {err}")
+                return
+            self.midi.fluid.stop()
+            if self.midi.start_fluid():
+                v = self.midi.fluid.version
+                self.win.status.setText(f"Built-in synth: FluidSynth {v} with GeneralUser GS")
+                self.midi.play_keys([60, 64, 67], 500)
+        f.progress.connect(progress)
+        f.done.connect(finished)
+        dlg.show()
+        threading.Thread(target=f.run, daemon=True, name="lilydesk-getfluid").start()
+        return True
+
     def play(self, from_cursor: bool = True):
+        if self.offer_fluid():
+            return
         win = self.win
         res = win.results.get(win.buf)
         if not res or not res.midi:

@@ -23,7 +23,7 @@ jobs:
       - name: System packages (LilyPond, Vim, Qt's libraries)
         run: |
           sudo apt-get update
-          sudo apt-get install -y lilypond vim libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+          sudo apt-get install -y lilypond vim libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libfluidsynth3 timgm6mb-soundfont
       - name: Neovim
         run: |
           curl -sSL https://github.com/neovim/neovim/releases/download/$NVIM_VERSION/nvim-linux-x86_64.tar.gz | tar xz -C $RUNNER_TEMP
@@ -61,6 +61,8 @@ jobs:
           Add-Content $env:GITHUB_ENV "LILYPOND=$env:RUNNER_TEMP\lilypond-$v\bin\lilypond.exe"
       - name: Install
         run: pip install -e .[test]
+      - name: Built-in synth (FluidSynth and a soundfont, as MIDI > Get the built-in synth does)
+        run: python -c "from lilydesk.midi import getfluid; print(getfluid.install())"
       - name: Versions
         shell: pwsh
         run: |

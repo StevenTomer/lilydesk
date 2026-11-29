@@ -897,6 +897,7 @@ class MainWindow(QMainWindow):
             self.run_op("keys " + line)
 
     def _on_piano_key(self, key: int, shift: bool):
+        self.midi.offer_fluid()
         self.midi.midi.play_keys([key], ensure=True)
         self.enter_keys([key], add=shift)
 
