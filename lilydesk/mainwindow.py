@@ -520,8 +520,13 @@ class MainWindow(QMainWindow):
         dlg = NewPatternDialog(self.ops.suggest_pattern_name(text), rhythm, has_sel, self)
         if dlg.exec():
             cmd = dlg.command()
-            if cmd:
-                self.run_op(cmd)
+            if not cmd:
+                QMessageBox.warning(self, "New pattern", "A pattern needs a name (letters only) and a rhythm.")
+                return
+            try:
+                self.ops.run(cmd)
+            except EditError as e:       # said in a box: the status bar is easy to miss
+                QMessageBox.warning(self, "New pattern", f"No pattern made: {e}")
 
     def edit_pattern(self, name: str):
         p = next((p for p in self.ops.patterns()[0] if p.name == name), None)

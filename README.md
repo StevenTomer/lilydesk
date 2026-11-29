@@ -62,7 +62,10 @@ keypad" undo it.
 ### Rhythm patterns
 
 With changepitch.ly's `\music_pattern`, `pa = \music_pattern { c8. c16
-c8 c4. }` names a rhythm and `\pa { es f g f }` plays those pitches in it.
+c8 c4. }` names a rhythm and `\pa { es f g f }` plays those pitches in it. A
+score without changepitch.ly gets lilydesk's copy (Gilles Thibault's
+changePitch from the LilyPond Snippet Repository, with `\music_pattern`
+added) next to it, included, with its first pattern.
 The **Patterns** page of the keypad shows the patterns the file can use
 (its own and its includes'), each drawn as its rhythm, engraved by
 LilyPond in the score's time signature. Click one to put the selected

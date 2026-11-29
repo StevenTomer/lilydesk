@@ -436,17 +436,26 @@ class EditOps:
         self.notify(f"Removed \\{p.name}")
 
     def _include_changepitch(self, text: str) -> str:
-        """\\music_pattern comes from changepitch.ly: include it if it is next
-        to the file, else say what's missing."""
+        """\\music_pattern comes from changepitch.ly: include it, first putting
+        lilydesk's copy next to the score if there is none (so the score
+        still engraves on its own)."""
         import os
+        import shutil
         path = self.backend.path()
-        here = os.path.dirname(path) if path else ""
-        if here and os.path.isfile(os.path.join(here, "changepitch.ly")):
-            m = re.search(r'(?m)^\\version.*$', text)
-            at = m.end() + 1 if m else 0
-            return text[:at] + '\\include "changepitch.ly"\n' + text[at:]
-        raise EditError("patterns need \\music_pattern (from changepitch.ly), which this file "
-                        "doesn't include")
+        here = os.path.dirname(os.path.abspath(path)) if path else ""
+        if not here:
+            raise EditError("save the score first: a pattern needs changepitch.ly next to it")
+        mine = os.path.join(here, "changepitch.ly")
+        if not os.path.isfile(mine):
+            bundled = os.path.join(os.path.dirname(os.path.dirname(__file__)), "lyfiles", "changepitch.ly")
+            try:
+                shutil.copyfile(bundled, mine)
+            except OSError as e:
+                raise EditError(f"can't put changepitch.ly next to the score: {e}") from None
+            self.notify(f"Put changepitch.ly (\\music_pattern) in {here}")
+        m = re.search(r'(?m)^\\version.*$', text)
+        at = m.end() + 1 if m else 0
+        return text[:at] + '\\include "changepitch.ly"\n' + text[at:]
 
     def op_markdir(self, args):
         """:Lily markdir up|down|auto — put the mark at the cursor above or

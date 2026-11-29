@@ -208,7 +208,7 @@ class PatternPad(QDockWidget):
             self.list.setIconSize(QSize(widest, self.HEIGHT))
         if not self.has_function:
             self.note.setText("This file has no \\music_pattern (it comes from changepitch.ly). "
-                              "A new pattern includes changepitch.ly if it is next to the file.")
+                              "A new pattern includes it (copying lilydesk's next to the score if there is none).")
         elif not self.patterns:
             self.note.setText("No patterns yet: select notes with a rhythm you use often, "
                               "then + New pattern.")

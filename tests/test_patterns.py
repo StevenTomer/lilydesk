@@ -1,12 +1,16 @@
 r"""Rhythm patterns (\music_pattern from changepitch.ly)."""
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 
 from lilydesk.document import DocumentMirror
+from lilydesk.edit import lilyedit as le
 from lilydesk.edit import patterns as pt
 from lilydesk.edit.ops import EditOps
 from lilydesk.editor.fake import FakeBackend
+from lilydesk.render import find_lilypond
 
 INCLUDE = 'music_pattern = #(define-scheme-function (pattern) (ly:music?) pattern)\n' \
           'pa = \\music_pattern { c8. c16 c8 c4. }\npd = \\music_pattern { c4 c8 }\n'
@@ -53,9 +57,33 @@ class PatternTest(unittest.TestCase):
         self.assertIn("\\pb { a b c } r4", text)
         self.assertEqual(len(be.undo_stack), 1)
 
-    def test_new_pattern_needs_the_function(self):
+    def test_a_new_pattern_brings_changepitch_along(self):
+        # A new score has no changepitch.ly: lilydesk's copy goes next to it.
+        d = tempfile.mkdtemp()
+        t = le.new_score("piano", bars=2).replace(
+            "right = \\relative c'' {\n  \\global\n  \n}",
+            "right = \\relative c'' {\n  \\global\n  g4 a b c d\n}")
+        be = FakeBackend(t)
+        be.path = lambda: os.path.join(d, "x.ly")
+        ops = EditOps(be)
+        ops.register()
+        self.select(be, t.index("a b"), t.index("b c"))
+        ops.run("newpattern dqe { c4. c8 } apply")
+        text = be.text()
+        self.assertTrue(os.path.isfile(os.path.join(d, "changepitch.ly")))
+        self.assertIn('\\include "changepitch.ly"', text)
+        self.assertIn("dqe = \\music_pattern { c4. c8 }", text)
+        self.assertIn("g4 \\dqe { a b } c4 d", text)
+        lily = shutil.which(find_lilypond())
+        if lily:
+            with open(os.path.join(d, "x.ly"), "w") as f:
+                f.write(text.replace('\\version "2.26.0"', '\\version "2.24.0"'))
+            r = subprocess.run([lily, "-o", os.path.join(d, "x"), os.path.join(d, "x.ly")],
+                               capture_output=True, text=True, cwd=d)
+            self.assertEqual(r.returncode, 0, r.stderr[-800:])
+
+    def test_new_pattern_in_an_unsaved_score(self):
         be = FakeBackend("m = { c4 d }\n")
-        be.path = lambda: os.path.join(tempfile.mkdtemp(), "x.ly")
         ops = EditOps(be)
         ops.register()
         with self.assertRaises(Exception):
