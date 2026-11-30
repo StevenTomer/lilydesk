@@ -1,8 +1,9 @@
 """FluidSynth inside lilydesk, played live: libfluidsynth by ctypes, taking
 MIDI messages one at a time and sounding them through the system's audio
-(on Windows, where there is no ALSA sequencer port to hand FluidSynth's own
-program). The library and a General MIDI soundfont come from FluidSynth's
-release and GeneralUser GS (see getfluid.py), or the user's own.
+(PipeWire, PulseAudio or ALSA on Linux, WASAPI or DirectSound on Windows).
+On Linux the library and a General MIDI soundfont are the distribution's;
+on Windows FluidSynth's own release and GeneralUser GS (getfluid.py), or the
+user's own.
 """
 from __future__ import annotations
 

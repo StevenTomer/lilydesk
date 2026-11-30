@@ -211,10 +211,11 @@ anywhere, or `:Lily play` plays the score from the note at the cursor
 (MIDI ▸ Play from the start, `:Lily play start`); the same again stops
 (`:Lily stop`). The notes sounding are outlined in green and kept in view.
 It plays to MIDI ▸ Output: the **built-in synth** (FluidSynth with a General
-MIDI soundfont, started when first needed; on Fedora `dnf install
-fluidsynth fluid-soundfont-gm`, on Debian/Ubuntu `apt install fluidsynth
-fluid-soundfont-gm`; on Windows, FluidSynth inside lilydesk, see below)
-or a MIDI port,
+MIDI soundfont, run inside lilydesk and played note by note, so playback,
+MIDI thru and the piano sound at once, through PipeWire, PulseAudio or
+ALSA; on Fedora `dnf install fluidsynth-libs fluid-soundfont-gm`, on
+Debian/Ubuntu `apt install libfluidsynth3 fluid-soundfont-gm`; on Windows,
+see below) or a MIDI port,
 such as a keyboard's own sounds. Every score plays, also one without a
 `\midi` block.
 
@@ -254,9 +255,7 @@ Music that is made relative where it is used, as in
 LilyPond reads it, so notes entered into its `\S { … }` phrases get the
 right octaves.
 
-**The built-in synth on Windows** is FluidSynth too, run inside lilydesk
-and played note by note, so playback, MIDI thru and the piano sound at
-once. The first time it's needed, lilydesk offers to download FluidSynth's
+**The built-in synth on Windows** is FluidSynth too. The first time it's needed, lilydesk offers to download FluidSynth's
 own Windows build (LGPL-2.1, about 3 MB) and the GeneralUser GS soundfont
 by S. Christian Collins (about 31 MB) into `%LOCALAPPDATA%\lilydesk` (also
 MIDI ▸ Get the built-in synth…), each checked against a fixed checksum.

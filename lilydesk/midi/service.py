@@ -1,20 +1,19 @@
 """MIDI for lilydesk: a keyboard's notes in (step entry: each chord played
 becomes notes at the cursor) and the score's MIDI out (playback, with the
-place it has reached), to a MIDI port or the built-in synth: FluidSynth,
-on Linux as its own program with a sequencer port, on Windows inside
-lilydesk (fluid.py), else Windows' own GS synth.
+place it has reached), to a MIDI port or the built-in synth: FluidSynth
+inside lilydesk (fluid.py), played note by note (on Windows, Windows' own
+GS synth until FluidSynth is there).
 """
 from __future__ import annotations
 
 import glob
 import os
-import shutil
 import sys
 import threading
 import time
 from fractions import Fraction
 
-from PyQt6.QtCore import QObject, QProcess, QSettings, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, QTimer, pyqtSignal
 
 from .fluid import FluidSynth, data_dir, find_library
 from .smf import ChordCollector, MidiFile
@@ -46,57 +45,6 @@ def find_soundfont(setting: str = "") -> str | None:
             if os.path.isfile(f):
                 return f
     return None
-
-
-class Synth(QObject):
-    """FluidSynth as a sequencer client ("FLUID Synth (lilydesk)") while
-    lilydesk runs: it lives as long as its standard input is open."""
-    ready = pyqtSignal()
-    failed = pyqtSignal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.proc: QProcess | None = None
-        self.log = ""
-
-    @staticmethod
-    def exe() -> str | None:
-        return shutil.which("fluidsynth")
-
-    def start(self, soundfont: str | None, audio: str = "") -> bool:
-        if self.running():
-            return True
-        exe = self.exe()
-        if not exe:
-            self.failed.emit("FluidSynth isn't installed (dnf/apt install fluidsynth)")
-            return False
-        if not soundfont:
-            self.failed.emit("no General MIDI soundfont found (install fluid-soundfont-gm)")
-            return False
-        self.proc = QProcess(self)
-        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self.proc.readyRead.connect(lambda: self._read())
-        args = ["-m", "alsa_seq", "-o", "midi.alsa_seq.id=lilydesk", "-g", "0.7",
-                "-o", "synth.cpu-cores=2"]
-        if audio:
-            args += ["-a", audio]
-        self.proc.start(exe, args + [soundfont])
-        return self.proc.waitForStarted(3000)
-
-    def _read(self):
-        if self.proc is not None:
-            self.log = (self.log + bytes(self.proc.readAll()).decode(errors="replace"))[-4000:]
-
-    def running(self) -> bool:
-        return self.proc is not None and self.proc.state() != QProcess.ProcessState.NotRunning
-
-    def stop(self) -> None:
-        if self.proc is not None:
-            self.proc.closeWriteChannel()        # its shell reads EOF and quits
-            if not self.proc.waitForFinished(1500):
-                self.proc.kill()
-                self.proc.waitForFinished(500)
-            self.proc = None
 
 
 class Player(QObject):
@@ -193,8 +141,7 @@ class MidiService(QObject):
         super().__init__(parent)
         self.settings = QSettings()
         self.backend = _backend()
-        self.synth = Synth(self)
-        self.fluid = FluidSynth()          # Windows' built-in synth, in this process
+        self.fluid = FluidSynth()          # the built-in synth, in this process
         self._fluid_said = ""
         self.player = Player(self._send, self)
         self.player.finished.connect(lambda: self.playingChanged.emit(False))
@@ -222,8 +169,7 @@ class MidiService(QObject):
 
     def outputs(self) -> list[tuple[str, str]]:
         """(id, name), the built-in synth first."""
-        outs = [(i, n) for i, n in (self.backend.outputs() if self.backend else [])
-                if "FLUID Synth (lilydesk)" not in n]
+        outs = list(self.backend.outputs() if self.backend else [])
         return [(BUILTIN, "Built-in synth (FluidSynth)")] + outs
 
     def input_name(self) -> str:
@@ -296,31 +242,14 @@ class MidiService(QObject):
     def _ensure_output(self) -> bool:
         """Something to play to: the chosen port, or the built-in synth
         (started the first time it is needed)."""
+        if self._want_out == BUILTIN:
+            if self.fluid.ready or self.start_fluid():
+                return True
+            if sys.platform != "win32":
+                return False
         if self.backend is None:
             self.status.emit("No MIDI on this system (the ALSA sequencer can't be opened)")
             return False
-        if self._want_out == BUILTIN and sys.platform != "win32":
-            if not self.synth.running():
-                sf = find_soundfont(self.settings.value("midi/soundfont", "", type=str))
-                if not self.synth.start(sf, self.settings.value("midi/audio", "", type=str)):
-                    return False
-                self.status.emit("Starting the built-in synth…")
-            # Its port appears a moment after it starts.
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                pid = next((i for i, n in self.backend.outputs() if "FLUID Synth (lilydesk)" in n), None)
-                if pid:
-                    if pid != self.output_id:
-                        self._connect_out(pid)
-                    return True
-                if not self.synth.running():
-                    break
-                time.sleep(0.1)
-            self.status.emit("The built-in synth didn't start: " + self.synth.log.strip()[-200:])
-            return False
-        if sys.platform == "win32" and self._want_out == BUILTIN:
-            if self.fluid.ready or self.start_fluid():
-                return True
         if sys.platform == "win32" and self._want_out in ("", BUILTIN):
             gs = next((i for i, n in self.backend.outputs() if "GS Wavetable" in n), None)
             outs = self.backend.outputs()
@@ -342,7 +271,7 @@ class MidiService(QObject):
                          and find_soundfont(s.value("midi/soundfont", "", type=str))))
 
     def start_fluid(self) -> bool:
-        """FluidSynth in this process (Windows), as the output."""
+        """FluidSynth in this process, as the output."""
         s = self.settings
         lib = find_library(s.value("midi/fluidsynth", "", type=str))
         sf = find_soundfont(s.value("midi/soundfont", "", type=str))
@@ -350,8 +279,12 @@ class MidiService(QObject):
             if self.fluid.error == self._fluid_said:
                 return False
             self._fluid_said = self.fluid.error
-            self.status.emit(f"Built-in synth: {self.fluid.error}; playing through Windows' GS synth "
-                             "(MIDI ▸ Get the built-in synth…)")
+            if sys.platform == "win32":
+                self.status.emit(f"Built-in synth: {self.fluid.error}; playing through Windows' GS synth "
+                                 "(MIDI ▸ Get the built-in synth…)")
+            else:
+                self.status.emit(f"Built-in synth: {self.fluid.error} (dnf install fluidsynth-libs "
+                                 "fluid-soundfont-gm, or apt install libfluidsynth3 fluid-soundfont-gm)")
             return False
         if self.output_id not in (None, BUILTIN):
             self._connect_out(None)
@@ -430,5 +363,4 @@ class MidiService(QObject):
         self.timer.stop()
         if self.backend is not None:
             self.backend.close()
-        self.synth.stop()
         self.fluid.stop()
