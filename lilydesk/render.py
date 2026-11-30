@@ -49,6 +49,10 @@ def find_lilypond() -> str:
     found = shutil.which(exe)
     if found:
         return found
+    from .frozen import bundled
+    found = bundled("lilypond", "bin", exe)       # the installer's own LilyPond
+    if found:
+        return found
     if os.name == "nt":  # pragma: no cover
         import glob
         roots = [os.environ.get(v, "") for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]

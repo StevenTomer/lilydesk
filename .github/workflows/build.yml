@@ -59,6 +59,8 @@ jobs:
           Expand-Archive lilypond.zip -DestinationPath $env:RUNNER_TEMP
           # Not on PATH: its bin folder has its own python.exe.
           Add-Content $env:GITHUB_ENV "LILYPOND=$env:RUNNER_TEMP\lilypond-$v\bin\lilypond.exe"
+      - name: Vim 9 (for the Vim terminal tests, through ConPTY)
+        run: choco install vim --no-progress -y
       - name: Install
         run: pip install -e .[test]
       - name: Built-in synth (FluidSynth and a soundfont, as MIDI > Get the built-in synth does)
@@ -70,3 +72,30 @@ jobs:
           & $env:LILYPOND --version
       - name: Tests
         run: python -m pytest -v tests
+
+  windows-installer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install lilydesk and PyInstaller
+        run: pip install . pyinstaller
+      - name: Build the installer (Neovim, LilyPond, PyInstaller, Inno Setup)
+        shell: pwsh
+        run: packaging/windows/build.ps1
+      - name: Install it (for this user, silently) and check the installed app
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem packaging/windows/build/out/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\lilydesk\lilydesk.exe"
+          if (-not (Test-Path $app)) { throw "not installed at $app" }
+          $p = Start-Process $app -ArgumentList "--check","$env:RUNNER_TEMP\check.txt" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\check.txt"
+          if ($p.ExitCode -ne 0) { throw "lilydesk --check failed ($($p.ExitCode))" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lilydesk-windows-installer
+          path: packaging/windows/build/out/*.exe

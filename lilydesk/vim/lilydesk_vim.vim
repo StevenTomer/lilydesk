@@ -13,7 +13,9 @@ if !exists('g:lilypond_ly') && exists('g:lilydesk_ly')
 endif
 
 " The embedding terminal speaks SGR mouse reports.
-set ttymouse=sgr
+if exists('+ttymouse')        " (not in Windows' console Vim)
+  set ttymouse=sgr
+endif
 
 let s:ch = ch_open('127.0.0.1:' . g:lilydesk_port, {'mode': 'json', 'waittime': 5000})
 let s:attached = {}

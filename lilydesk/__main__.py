@@ -16,7 +16,12 @@ def main():
                          "in a terminal; qt: a Frescobaldi-style editor")
     ap.add_argument("--install-desktop", action="store_true",
                     help="add lilydesk to the desktop's application menu (Linux) and exit")
+    ap.add_argument("--check", metavar="REPORT", help=argparse.SUPPRESS)   # the installer's self-test
     opts = ap.parse_args()
+    from .frozen import restore_child_env
+    restore_child_env()
+    if opts.check:
+        sys.exit(self_check(opts.check))
     if opts.install_desktop:
         install_desktop(opts.editor)
         return
@@ -50,6 +55,94 @@ def main():
     win = MainWindow(backend, render)
     win.show()
     sys.exit(app.exec())
+
+
+def self_check(report: str) -> int:
+    """Checks an installed lilydesk without a window (CI runs it on the
+    Windows installer's result): its files, the bundled LilyPond (engraving
+    a note), Neovim, python-ly, and the modules it needs. Writes one line
+    per check to `report`; 0 if all passed."""
+    import subprocess
+    import tempfile
+    lines, failed = [], 0
+
+    def check(name, fn):
+        nonlocal failed
+        try:
+            lines.append(f"ok   {name}: {fn()}")
+        except Exception as e:
+            failed += 1
+            lines.append(f"FAIL {name}: {type(e).__name__}: {e}")
+
+    def run(cmd, **kw):
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **kw)
+        if r.returncode != 0:
+            raise RuntimeError((r.stdout + r.stderr).strip()[-400:])
+        return (r.stdout + r.stderr).strip()
+
+    from . import frozen
+    from .render import find_lilypond
+    check("frozen", lambda: f"{frozen.FROZEN} in {frozen.app_dir()}")
+
+    def files():
+        from .editor.backend import VIM_DIR
+        here = os.path.dirname(os.path.abspath(__file__))
+        need = [os.path.join(VIM_DIR, "lilydesk_vim.vim"), os.path.join(VIM_DIR, "bootstrap.vim"),
+                os.path.join(here, "lyfiles", "changepitch.ly")]
+        missing = [p for p in need if not os.path.isfile(p)]
+        if missing:
+            raise FileNotFoundError(", ".join(missing))
+        return f"{len(need)} found"
+    check("data files", files)
+    lp = find_lilypond()
+    check("LilyPond", lambda: lp + ": " + run([lp, "--version"]).splitlines()[0])
+
+    def engrave():
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "t.ly"), "w") as f:
+            f.write("\\relative c' { c4 d e f }\n")
+        run([lp, "-s", "-o", os.path.join(d, "t"), os.path.join(d, "t.ly")], cwd=d)
+        if not os.path.isfile(os.path.join(d, "t.pdf")):
+            raise FileNotFoundError("no PDF")
+        return "a PDF"
+    check("engraving", engrave)
+
+    def importer():
+        from .edit.importer import tool
+        return " ".join(tool(lp, "midi2ly"))
+    check("midi2ly", importer)
+
+    def nvim():
+        from .editor.nvimrpc import find_nvim
+        exe = find_nvim()
+        return exe + ": " + run([exe, "--version"]).splitlines()[0]
+    check("Neovim", nvim)
+
+    def ly():
+        from .editor.backend import ly_command
+        return " ".join(ly_command()) + ": " + run(ly_command() + ["--version"]).splitlines()[0]
+    check("python-ly (ly)", ly)
+
+    def modules():
+        import fitz  # noqa: F401
+        import qpageview  # noqa: F401
+        from PyQt6 import QtWidgets  # noqa: F401
+        names = ["fitz", "qpageview", "PyQt6"]
+        if os.name == "nt":
+            import winpty  # noqa: F401
+            names.append("winpty")
+        return ", ".join(names)
+    check("modules", modules)
+
+    def vim():
+        from .editor.vimterm import find_vim
+        exe = find_vim()
+        return exe + (" (found)" if os.path.isfile(exe) else " (not installed: optional)")
+    check("Vim 9", vim)
+    with open(report, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return 1 if failed else 0
 
 
 def install_desktop(editor: str) -> None:

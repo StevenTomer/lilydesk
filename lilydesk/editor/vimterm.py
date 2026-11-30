@@ -53,6 +53,25 @@ class _Screen(pyte.Screen):
             super().select_graphic_rendition(*attrs)
 
 
+def find_vim() -> str:
+    """Vim 9: on PATH; on Windows the vim.exe of an installed Vim (its
+    installer puts only vim.bat, a launcher, on PATH)."""
+    if os.name != "nt":
+        return shutil.which("vim") or "vim"
+    import glob
+    hits = []
+    for root in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                 r"C:\tools", os.path.expanduser(r"~\scoop\apps\vim\current")):
+        hits += glob.glob(os.path.join(root, "Vim", "vim[0-9]*", "vim.exe"))
+        hits += glob.glob(os.path.join(root, "vim[0-9]*", "vim.exe"))
+        hits += glob.glob(os.path.join(root, "vim.exe"))
+    exe = shutil.which("vim.exe")
+    if exe and not hits:
+        return exe
+    return sorted(hits)[-1] if hits else (exe or "vim.exe")
+
+
 # -- the pty ---------------------------------------------------------------------
 
 class _Pty(QObject):
@@ -410,7 +429,7 @@ class VimTermBackend(EditorBackend):
         self.server = QTcpServer()
         self.server.listen(QHostAddress.SpecialAddress.LocalHost, 0)
         self.server.newConnection.connect(self._accept)
-        vim = vim or shutil.which("vim") or "vim"
+        vim = vim or find_vim()
         # LilyPond's own Vim files (syntax, indent), added before the vimrc runs.
         rtp = []
         for d in ([lilypond_vim_dir] if lilypond_vim_dir else []) + [FORMAT_PLUGIN_DIR]:

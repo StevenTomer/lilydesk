@@ -155,4 +155,5 @@ def find_nvim() -> str:
     if os.path.exists(bundled):
         return os.path.normpath(bundled)
     from shutil import which
-    return which(exe) or exe
+    from ..frozen import bundled
+    return which(exe) or bundled("nvim", "bin", exe) or exe

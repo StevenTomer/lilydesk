@@ -129,7 +129,12 @@ FORMAT_PLUGIN_DIR = _os.path.join(VIM_DIR, "lilypond-format")
 
 
 def ly_command() -> list[str]:
-    """python-ly's `ly`, from the Python lilydesk runs in (always present)."""
+    """python-ly's `ly`, from the Python lilydesk runs in (always present);
+    installed on Windows, the lilydesk-ly.exe beside lilydesk.exe."""
+    from ..frozen import FROZEN, app_dir
+    if FROZEN:
+        import os
+        return [os.path.join(app_dir(), "lilydesk-ly" + (".exe" if os.name == "nt" else ""))]
     return [_sys.executable, "-m", "ly"]
 
 

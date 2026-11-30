@@ -24,7 +24,13 @@ def wait(cond, timeout=8.0):
     return cond()
 
 
-@unittest.skipUnless(os.name != "nt" and shutil.which("vim"), "needs vim and a pty")
+def _have_vim():
+    from lilydesk.editor.vimterm import find_vim
+    v = find_vim()
+    return os.path.isfile(v) or shutil.which(v)
+
+
+@unittest.skipUnless(_have_vim(), "needs vim (and a pty: ConPTY on Windows)")
 class VimTermTest(unittest.TestCase):
     def setUp(self):
         from lilydesk.editor.vimterm import VimTermBackend
