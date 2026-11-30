@@ -528,6 +528,42 @@ class EditOps:
             new, start = le.insert(text, off, keys, self.entry_duration or "4", after=False)
         self.apply(text, new, cursor=start)
 
+    def record_place(self, text: str, off: int) -> tuple[int, bool]:
+        """Where music played in at the cursor goes: (offset, after the item
+        there), or in a part with nothing in it yet, (the cursor, False)."""
+        items = self._items_here(text, off)
+        if items:
+            return self._item_at(text, off, items).pos, True
+        return off, False
+
+    def write_recording(self, played, start, grid: str = "16",
+                        lower: tuple[int, bool] | None = None, split: int = 60) -> int:
+        """Music played in real time (onset, release, key in quarter notes),
+        written at the cursor, from the moment `start` (whole notes, for the
+        bar lines), rounded to `grid`; with `lower` (a place in the staff
+        below, as record_place gives), keys below `split` go there: two
+        hands. One undo step. Returns how many notes were written."""
+        text, off, _m = self._text_and_cursor()
+        up = self.record_place(text, off)
+        if lower is None:
+            parts = [(up, list(played))]
+        else:
+            parts = [(up, [p for p in played if p[2] >= split]), (lower, [p for p in played if p[2] < split])]
+        parts = [(place, notes) for place, notes in parts if notes]
+        if not parts:
+            raise EditError("nothing was played")
+        new, span = text, None
+        # The later place first: writing there leaves the earlier offset as it was.
+        for (pos, after), notes in sorted(parts, key=lambda x: -x[0][0]):
+            try:
+                new, b, e = le.record(new, pos, notes, start, grid, after=after)
+            except ValueError as ex:
+                raise EditError(str(ex)) from None
+            if (pos, after) == up:
+                span = (b, e)
+        self.apply(text, new, cursor=span[1] - 1 if span else off)
+        return sum(len(n) for _p, n in parts)
+
     @staticmethod
     def _parse_keys(args) -> list[int]:
         try:

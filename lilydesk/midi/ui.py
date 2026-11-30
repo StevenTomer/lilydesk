@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMessageBox, QPr
                              QSizePolicy, QSpinBox, QStyle, QStyleOptionSlider, QToolButton, QWidget,
                              QWidgetAction)
 
+from .record import Recorder
 from .service import BUILTIN, MidiService
 from .smf import MidiFile
 
@@ -121,6 +122,25 @@ def _quarter_equals(palette, height: int, dpr: float = 1.0):
     return pm
 
 
+def _record_icon() -> QIcon:
+    icon = QIcon.fromTheme("media-record")
+    if not icon.isNull():
+        return icon
+    from PyQt6.QtGui import QColor, QPainter, QPixmap
+    pm = QPixmap(32, 32)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(200, 40, 40))
+    p.drawEllipse(6, 6, 20, 20)
+    p.end()
+    return QIcon(pm)
+
+
+SPLIT_KEY = 60        # two hands: middle C and up to the upper staff, below it to the lower
+
+
 class _Fetch(QObject):
     """getfluid.install on a thread, telling the GUI how it goes."""
     progress = pyqtSignal(str, int, int)
@@ -175,6 +195,13 @@ class MidiControls(QObject):
         self.act_stop.setToolTip("Stop playing\n:Lily stop")
         self.act_stop.triggered.connect(self.stop)
         self.act_stop.setEnabled(False)
+        self.recorder: Recorder | None = None
+        self.act_record = QAction(_record_icon(), "Record", win, checkable=True)
+        self.act_record.setToolTip("Record in real time from a MIDI keyboard or the on-screen piano: a bar of\n"
+                                   "clicks to count in, then play to the clicks; Stop writes it after the cursor,\n"
+                                   "rhythms rounded, chords and rests found, notes tied across bar lines\n"
+                                   "(tempo, rhythm grid and two hands in MIDI ▸ Recording)\n:Lily record")
+        self.act_record.triggered.connect(lambda on: self.start_recording() if on else self.stop_recording())
         self.act_entry = QAction(_keyboard_icon(win.palette()), "MIDI keyboard input", win, checkable=True)
         self.act_entry.setChecked(self.midi.entry)
         self.act_entry.setToolTip("MIDI keyboard input (on/off): each note or chord played goes in after\n"
@@ -249,6 +276,7 @@ class MidiControls(QObject):
         self.commands = {"play": self._cmd_play, "stop": lambda _a: self.stop(),
                          "rewind": lambda _a: self.seek(Fraction(0)), "seek": self._cmd_seek,
                          "tempo": self._cmd_tempo, "soundfont": self._cmd_soundfont,
+                         "record": self._cmd_record,
                          "thru": lambda a: self.act_thru.setChecked(a[0] == "on" if a and a[0] in ("on", "off")
                                                                     else not self.act_thru.isChecked()),
                          "midiinput": lambda a: self.act_entry.setChecked(
@@ -326,6 +354,9 @@ class MidiControls(QObject):
         self.out_menu.aboutToShow.connect(self._fill_outputs)
         m.addAction(self.act_entry)
         m.addAction(self.act_thru)
+        m.addSeparator()
+        m.addAction(self.act_record)
+        self._build_record_menu(m.addMenu("Recording"))
         self.sf_menu = m.addMenu("Built-in synth")
         self.sf_menu.aboutToShow.connect(self._fill_soundfonts)
         self.sf_menu.setToolTipsVisible(True)
@@ -421,8 +452,192 @@ class MidiControls(QObject):
                    "None")
 
     def scorebar_actions(self):
-        return [self.act_rewind, self.act_play, self.act_stop, self.act_position, None,
+        return [self.act_rewind, self.act_play, self.act_stop, self.act_record, self.act_position, None,
                 self.act_entry, self.act_thru]
+
+    # -- recording -------------------------------------------------------------
+    def _build_record_menu(self, m):
+        from PyQt6.QtCore import QSettings
+        s = QSettings()
+        self.rec_bpm = s.value("record/bpm", 80, type=int)
+        self.rec_grid = s.value("record/grid", "16", type=str)
+        self.rec_hands = s.value("record/hands", True, type=bool)
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(24, 2, 8, 2)
+        lay.addWidget(QLabel("Tempo  \u2669 ="))
+        self.rec_tempo = QSpinBox(minimum=30, maximum=240, singleStep=5, value=self.rec_bpm)
+        self.rec_tempo.setToolTip("The clicks' tempo while recording\n:Lily record tempo 90")
+        self.rec_tempo.valueChanged.connect(lambda v: self._set_rec("bpm", v))
+        lay.addWidget(self.rec_tempo)
+        lay.addStretch(1)
+        wa = QWidgetAction(m)
+        wa.setDefaultWidget(box)
+        m.addAction(wa)
+        m.addSeparator()
+        group = QActionGroup(m)
+        self.rec_grid_actions = {}
+        for g, label in (("16", "Rhythms to the nearest sixteenth"), ("8", "Rhythms to the nearest eighth")):
+            a = m.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(self.rec_grid == g)
+            a.triggered.connect(lambda _c=False, g=g: self._set_rec("grid", g))
+            group.addAction(a)
+            self.rec_grid_actions[g] = a
+        m.addSeparator()
+        self.act_hands = m.addAction("Two hands: below middle C into the staff below")
+        self.act_hands.setCheckable(True)
+        self.act_hands.setChecked(self.rec_hands)
+        self.act_hands.setToolTip("With a piano (or any staff with one below it): notes below middle C go into\n"
+                                  "the lower staff's part, from the same moment\n:Lily record hands 1|2")
+        self.act_hands.toggled.connect(lambda on: self._set_rec("hands", on))
+
+    def _set_rec(self, what, value):
+        from PyQt6.QtCore import QSettings
+        setattr(self, "rec_" + what, value)
+        QSettings().setValue("record/" + what, value)
+        if what == "bpm" and self.rec_tempo.value() != value:
+            self.rec_tempo.setValue(value)
+        elif what == "grid" and value in self.rec_grid_actions:
+            self.rec_grid_actions[value].setChecked(True)
+        elif what == "hands" and self.act_hands.isChecked() != value:
+            self.act_hands.setChecked(value)
+
+    def _cmd_record(self, args):
+        """:Lily record [start|stop] | tempo 90 | grid 8|16 | hands 1|2"""
+        if args and args[0] == "tempo" and len(args) > 1 and args[1].isdigit():
+            self._set_rec("bpm", max(30, min(240, int(args[1]))))
+        elif args and args[0] == "grid" and len(args) > 1 and args[1] in ("8", "16"):
+            self._set_rec("grid", args[1])
+        elif args and args[0] == "hands" and len(args) > 1 and args[1] in ("1", "2"):
+            self._set_rec("hands", args[1] == "2")
+        elif not args or args[0] in ("start", "stop"):
+            want = (self.recorder is None) if not args else args[0] == "start"
+            if want and self.recorder is None:
+                self.start_recording()
+            elif not want and self.recorder is not None:
+                self.stop_recording()
+            return
+        else:
+            self.win.status.setText("e.g. :Lily record, :Lily record tempo 90, :Lily record grid 8, "
+                                    ":Lily record hands 2")
+            return
+        self.win.status.setText(f"Recording: \u2669 = {self.rec_bpm}, rhythms to the nearest "
+                                f"{'sixteenth' if self.rec_grid == '16' else 'eighth'}, "
+                                f"{'two hands' if self.rec_hands else 'one staff'}")
+
+    def recording(self) -> bool:
+        return self.recorder is not None
+
+    def start_recording(self):
+        win = self.win
+        if self.recorder is not None:
+            return
+        if self.midi.player.playing():
+            self.stop()
+        self.offer_fluid()
+        clicks = self.midi._ensure_output()
+        from ..edit import lilyedit as le
+        text = win.backend.text()
+        try:
+            from ..document import DocumentMirror
+            off = DocumentMirror(text).offset(*win.backend.cursor())
+            bar = le.time_at(text, off)
+        except Exception:
+            bar = Fraction(1)
+        beats = max(1, round(bar * 4))
+        rec = Recorder(self.midi._send, self.rec_bpm, beats, parent=self)
+        rec.beat.connect(self._on_rec_beat)
+        self.recorder = rec
+        self.midi.recorder = rec
+        rec.start(clicks=clicks)
+        self.act_record.setChecked(True)
+        self.act_record.setText("Stop recording")
+        win.status.setText("● Recording: count-in…" + ("" if clicks else " (no clicks: no MIDI output)"))
+
+    def _on_rec_beat(self, b: int):
+        if self.recorder is None:
+            return
+        n = self.recorder.beats_per_bar
+        self.win.status.setText(f"● Recording: count-in {b + n + 1}…" if b < 0 else
+                                f"● Recording: bar {b // n + 1}, beat {b % n + 1}   (Record again to stop)")
+
+    def stop_recording(self):
+        win = self.win
+        rec = self.recorder
+        if rec is None:
+            return
+        self.recorder = None
+        self.midi.recorder = None
+        played = rec.stop()
+        self.act_record.setChecked(False)
+        self.act_record.setText("Record")
+        if not played:
+            win.status.setText("Nothing was played.")
+            return
+        try:
+            start, lower = self._record_places()
+            n = win.ops.write_recording(played, start, self.rec_grid, lower, SPLIT_KEY)
+        except Exception as e:
+            win.status.setText(f"Can't write the recording: {e}")
+            return
+        win.status.setText(f"Recorded {n} notes" + (", in both hands." if lower is not None else "."))
+
+    def _record_places(self):
+        """(the moment the new music starts, the place in the staff below for
+        the left hand or None)."""
+        from ..document import DocumentMirror
+        from ..edit import lilyedit as le
+        from ..edit import staves as st
+        from ..score.scoremap import ITEM_TYPES
+        win = self.win
+        text = win.backend.text()
+        m = DocumentMirror(text)
+        off = m.offset(*win.backend.cursor())
+        pos, after = win.ops.record_place(text, off)
+        link = win.links.get(win.buf)
+        live = link._live(win.mirror) if link is not None and win.mirror is not None \
+            and win.mirror.text == text else []
+
+        def ends(g):
+            d = duration_length(g.duration)
+            return g.moment + d if g.moment is not None and d else None
+        all_items = le._items(text)
+
+        def span(it):
+            return le._item_start(text, it), le._item_end(text, it)
+
+        def item_holding(o):
+            return next((it for it, _w, _e in all_items if span(it)[0] <= o < span(it)[1]), None)
+        start = Fraction(0)
+        if after:
+            here = item_holding(pos)
+            lo, hi = span(here) if here is not None else (pos, pos + 1)
+            gs = [g for g, o, _n in live if lo <= o < hi and g.type in ITEM_TYPES and ends(g) is not None]
+            if not gs:
+                raise ValueError("engrave first (the score tells where the cursor's bar is)")
+            start = ends(gs[0])
+        if not self.rec_hands:
+            return start, None
+        name = st.part_at(text, off)
+        parts = st.staff_parts(text)
+        idx = next((i for i, ps in enumerate(parts) if name in ps), None)
+        if name is None or idx is None or idx + 1 >= len(parts) or not parts[idx + 1]:
+            return start, None                 # no staff below: one hand
+        lower = parts[idx + 1][0]
+        a, b = st.definitions(text)[lower]
+        items = [it for it, _w, _e in all_items if a <= span(it)[0] < b]
+        if not items:
+            return start, (st.end_of(text, lower), False)
+        if start == 0:
+            return start, (span(items[0])[0], False)
+        for g, o, _n in live:
+            if a <= o < b and g.type in ITEM_TYPES and ends(g) == start:
+                it = item_holding(o)
+                if it is not None:
+                    return start, (it.pos, True)
+        raise ValueError(f"the staff below ({lower}) doesn't reach the cursor's place; "
+                         "record with one hand (MIDI ▸ Recording)")
 
     # -- step entry ----------------------------------------------------------
     def _on_chord(self, keys):

@@ -250,6 +250,18 @@ C2 to C7: a click enters that note just as a MIDI keyboard's would (and
 sounds it), Shift+click adds it to the chord at the cursor (`:Lily addkeys
 64`). The playback bar can be hidden from the MIDI or View menu.
 
+**Recording**: ● on the playback bar (MIDI ▸ Record, `:Lily record`)
+counts in a bar of clicks, then takes down what you play on the MIDI
+keyboard or the Piano dock, in time with the clicks, until you press it
+again. It is written after the cursor (or into an empty part): rhythms
+rounded to the nearest sixteenth or eighth, keys played together as
+chords, gaps as rests, notes tied across bar lines, spelled for the key.
+With **two hands** (on by default), notes below middle C go into the part
+of the staff below, from the same moment: record both hands of a piano
+piece at once. MIDI ▸ Recording sets the clicks' tempo, the rhythm grid
+and two hands (`:Lily record tempo 90`, `:Lily record grid 8`,
+`:Lily record hands 1`). The clicks are woodblocks on MIDI ▸ Output.
+
 Music that is made relative where it is used, as in
 `Sop = \relative c'' { \keepWithTag #'S \AllMeasures }`, is read the way
 LilyPond reads it, so notes entered into its `\S { … }` phrases get the
@@ -273,6 +285,19 @@ in MIDI ▸ Output.
 Linux MIDI goes through the ALSA sequencer (your user needs access to
 `/dev/snd/seq`, which a desktop login gives), Windows MIDI through WinMM;
 neither needs anything installed for Python.
+
+## Importing MIDI and MusicXML
+
+File ▸ Import MIDI… (`:Lily import midi`) turns a MIDI file into LilyPond
+with LilyPond's own midi2ly, as Frescobaldi does: choose how to round the
+rhythms, whether to allow triplets, the key (or the file's), absolute or
+relative pitches, and which tracks to take (one staff each; drum tracks
+start unticked). File ▸ Import MusicXML… (`:Lily import musicxml`) does
+the same for MusicXML from MuseScore, Finale, Sibelius or Dorico
+(.musicxml, .xml or compressed .mxl) with musicxml2ly: voices stay voices
+and parts become staves; its page layout is dropped unless you keep it.
+Both are brought up to date with convert-ly, saved as a .ly file where you
+choose, and opened.
 
 ## New scores and templates
 

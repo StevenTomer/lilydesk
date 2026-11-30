@@ -142,6 +142,7 @@ class MidiService(QObject):
         self.settings = QSettings()
         self.backend = _backend()
         self.fluid = FluidSynth()          # the built-in synth, in this process
+        self.recorder = None               # a Recorder while recording (record.py)
         self._fluid_said = ""
         self.player = Player(self._send, self)
         self.player.finished.connect(lambda: self.playingChanged.emit(False))
@@ -336,12 +337,17 @@ class MidiService(QObject):
 
     # -- input ---------------------------------------------------------------
     def _on_bytes(self, data: bytes) -> None:     # on the MIDI thread
+        rec = self.recorder
+        if rec is not None:                        # timed here, not when the GUI gets to it
+            rec.feed(bytes(data), time.monotonic())
         self._incoming.emit(bytes(data))
 
     def _on_message(self, data: bytes) -> None:
         if self.thru and self.output_id:
             self._send(data)
         if not data:
+            return
+        if self.recorder is not None:              # written when recording stops
             return
         kind = data[0] & 0xF0
         if kind == 0x90 and len(data) > 2 and data[2] > 0:

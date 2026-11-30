@@ -199,6 +199,9 @@ class MainWindow(QMainWindow):
         self.patternpad.editRequested.connect(self.edit_pattern)
         self.patternpad.removeRequested.connect(self.remove_pattern)
         backend.register_command("new", lambda _a: QTimer.singleShot(0, self.new_score))
+        backend.register_command("import", lambda a: QTimer.singleShot(0, lambda: __import__(
+            "lilydesk.edit.importdialog", fromlist=["import_file"]).import_file(
+                self, "musicxml" if a and a[0].lower() in ("musicxml", "xml", "mxl") else "midi")))
         self.keypad.changed.connect(self._refresh_scorebar)
         clip = QGuiApplication.clipboard()
         self.ops.clipboard_get = lambda: clip.text()
@@ -226,6 +229,7 @@ class MainWindow(QMainWindow):
         # An on-screen piano for quick entry (dockable, like the keypad pages).
         self.piano = PianoWidget()
         self.piano.keyClicked.connect(self._on_piano_key)
+        self.piano.keyReleased.connect(self._on_piano_release)
         self.piano_dock = QDockWidget("Piano", self)
         self.piano_dock.setObjectName("piano")
         self.piano_dock.setWidget(self.piano)
@@ -272,6 +276,13 @@ class MainWindow(QMainWindow):
         a.setToolTip("From a template, built in or yours\n:Lily new")
         if not getattr(self.backend, "actions", None):    # Vim: :e and :w do the rest
             m.addAction("Open…", self.open_dialog)
+        m.addSeparator()
+        from .edit.importdialog import import_file
+        a = m.addAction("Import MIDI…", lambda: import_file(self, "midi"))
+        a.setToolTip("A MIDI file as LilyPond, with LilyPond's midi2ly\n:Lily import midi")
+        a = m.addAction("Import MusicXML…", lambda: import_file(self, "musicxml"))
+        a.setToolTip("MusicXML (.musicxml, .xml, .mxl: from MuseScore, Finale, Sibelius, Dorico)\n"
+                     "as LilyPond, with musicxml2ly\n:Lily import musicxml")
         m.addSeparator()
         m.addAction("Save as a template…", self.save_template)
         m.addAction("Open the templates folder", lambda: QDesktopServices.openUrl(
@@ -896,7 +907,18 @@ class MainWindow(QMainWindow):
         else:
             self.run_op("keys " + line)
 
+    def _on_piano_release(self, key: int):
+        rec = self.midi.recorder
+        if rec is not None:
+            rec.note_off(key)
+            self.midi.midi._send(bytes([0x80, key, 0]))
+
     def _on_piano_key(self, key: int, shift: bool):
+        rec = self.midi.recorder
+        if rec is not None:                    # held as long as the mouse is down
+            rec.note_on(key)
+            self.midi.midi._send(bytes([0x90, key, 90]))
+            return
         self.midi.offer_fluid()
         self.midi.midi.play_keys([key], ensure=True)
         self.enter_keys([key], add=shift)

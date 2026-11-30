@@ -12,6 +12,7 @@ _NAMES = "C D EF G A B"
 
 class PianoWidget(QWidget):
     keyClicked = pyqtSignal(int, bool)     # MIDI key, Shift held (add to the chord)
+    keyReleased = pyqtSignal(int)          # (for recording: how long it was held)
 
     def __init__(self, low: int = 36, high: int = 96, parent=None):
         super().__init__(parent)
@@ -110,6 +111,8 @@ class PianoWidget(QWidget):
         self.keyClicked.emit(k, shift)
 
     def mouseReleaseEvent(self, _ev):
+        if self._pressed is not None:
+            self.keyReleased.emit(self._pressed)
         self._pressed = None
         self._unlight.start()
 
