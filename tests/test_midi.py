@@ -153,8 +153,8 @@ class FluidSynthTest(unittest.TestCase):
         svc = MidiService()
         if svc.fluid_missing():
             self.skipTest("FluidSynth not downloaded (getfluid.install)")
-        old = svc.settings.value("midi/audio", "", type=str)
-        svc.settings.setValue("midi/audio", "file")      # no sound card on a build machine
+        start = svc.fluid.start                          # no sound card on a build machine
+        svc.fluid.start = lambda lib, sf, audio="", options=None: start(lib, sf, "file", options)
         try:
             svc.set_output(BUILTIN)
             self.assertTrue(svc._ensure_output(), svc.fluid.error)
@@ -162,5 +162,4 @@ class FluidSynthTest(unittest.TestCase):
             self.assertTrue(svc.fluid.ready)
             svc.play_keys([60])
         finally:
-            svc.settings.setValue("midi/audio", old)
             svc.close()

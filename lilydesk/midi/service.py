@@ -327,7 +327,7 @@ class MidiService(QObject):
             pid = gs or (outs[0][0] if outs else None)
             if pid and pid != self.output_id:
                 self._connect_out(pid)
-            return pid is not None
+            return pid is not None and self.output_id == pid
         if self.output_id is None:
             self.status.emit(f"MIDI output: {self._want_out or 'none chosen'} isn't connected")
             return False
