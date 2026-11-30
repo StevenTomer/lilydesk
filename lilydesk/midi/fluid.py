@@ -94,6 +94,35 @@ def _load(path: str):
     return lib
 
 
+def check_soundfont(library: str | None, path: str) -> str:
+    """"" if FluidSynth can load the soundfont at path, else why not (it is
+    loaded into a synth of its own, with no sound, and let go)."""
+    name = os.path.basename(path)
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError as e:
+        return f"can't read {name}: {e.strerror or e}"
+    if head[:4] != b"RIFF" or head[8:12] != b"sfbk":
+        return f"{name} isn't a SoundFont (.sf2 or .sf3)"
+    if not library:
+        return ""                     # nothing to try it with: taken on trust
+    try:
+        lib = _load(library)
+    except (OSError, AttributeError) as e:
+        return f"can't load {library}: {e}"
+    s = lib.new_fluid_settings()
+    sy = lib.new_fluid_synth(s)
+    try:
+        if not sy or lib.fluid_synth_sfload(sy, os.fsencode(path), 0) == FLUID_FAILED:
+            return f"FluidSynth can't load {name}"
+        return ""
+    finally:
+        if sy:
+            lib.delete_fluid_synth(sy)
+        lib.delete_fluid_settings(s)
+
+
 class FluidSynth:
     """One synth with one soundfont and an audio driver, while started.
     send() takes complete channel messages; libfluidsynth is thread-safe,
@@ -104,6 +133,7 @@ class FluidSynth:
         self.settings = self.synth = self.driver = None
         self.error = ""
         self.version = ""
+        self.soundfont = ""           # the one loaded
 
     @property
     def ready(self) -> bool:
@@ -155,6 +185,7 @@ class FluidSynth:
             self.stop()
             return False
         self.error = ""
+        self.soundfont = soundfont
         return True
 
     def send(self, data: bytes) -> None:

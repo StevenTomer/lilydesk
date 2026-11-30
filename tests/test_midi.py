@@ -163,3 +163,35 @@ class FluidSynthTest(unittest.TestCase):
             svc.play_keys([60])
         finally:
             svc.close()
+
+    def test_choosing_a_soundfont(self):
+        import os
+        import tempfile
+        from PyQt6.QtCore import QCoreApplication
+        from PyQt6.QtWidgets import QApplication
+        from lilydesk.midi.fluid import check_soundfont, find_library
+        from lilydesk.midi.service import MidiService, find_soundfont
+        bad = os.path.join(tempfile.mkdtemp(), "Bad.sf2")
+        with open(bad, "w") as f:
+            f.write("not a soundfont")
+        self.assertIn("isn't a SoundFont", check_soundfont(None, bad))
+        self.assertIn("can't read", check_soundfont(None, bad + ".gone"))
+        self.app = QApplication.instance() or QApplication([])
+        org = QCoreApplication.organizationName()
+        QCoreApplication.setOrganizationName("lilydesk-test-soundfont")
+        try:
+            svc = MidiService()
+            svc.settings.clear()
+            self.assertIn("isn't a SoundFont", svc.set_soundfont(bad))
+            self.assertEqual(svc.soundfont_choice(), "")          # the one before stays
+            lib, sf = find_library(), find_soundfont()
+            if lib and sf:
+                self.assertEqual(check_soundfont(lib, sf), "")
+                self.assertEqual(svc.set_soundfont(sf), "")
+                self.assertEqual(svc.soundfont_choice(), os.path.abspath(sf))
+                self.assertEqual(svc.set_soundfont(""), "")
+                self.assertEqual(svc.soundfont_choice(), "")
+            svc.settings.clear()
+            svc.close()
+        finally:
+            QCoreApplication.setOrganizationName(org)

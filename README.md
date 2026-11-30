@@ -255,6 +255,12 @@ Music that is made relative where it is used, as in
 LilyPond reads it, so notes entered into its `\S { … }` phrases get the
 right octaves.
 
+**Soundfont**: MIDI ▸ Built-in synth shows what is sounding (FluidSynth
+and its soundfont) and lets you choose a SoundFont of your own (.sf2 or
+.sf3) instead of the one found by itself, or go back to that default
+(`:Lily soundfont ~/sf/Piano.sf2`, `:Lily soundfont default`). A file
+FluidSynth can't load is refused and the soundfont before stays.
+
 **The built-in synth on Windows** is FluidSynth too. The first time it's needed, lilydesk offers to download FluidSynth's
 own Windows build (LGPL-2.1, about 3 MB) and the GeneralUser GS soundfont
 by S. Christian Collins (about 31 MB) into `%LOCALAPPDATA%\lilydesk` (also

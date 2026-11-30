@@ -15,7 +15,7 @@ from fractions import Fraction
 
 from PyQt6.QtCore import QObject, QSettings, QTimer, pyqtSignal
 
-from .fluid import FluidSynth, data_dir, find_library
+from .fluid import FluidSynth, check_soundfont, data_dir, find_library
 from .smf import ChordCollector, MidiFile
 
 BUILTIN = "builtin"          # the output id of the built-in synth
@@ -290,6 +290,43 @@ class MidiService(QObject):
             self._connect_out(None)
         self.output_id = BUILTIN
         return True
+
+    # -- the soundfont -------------------------------------------------------
+    def soundfont_choice(self) -> str:
+        """The soundfont chosen (a path), or "" for the one found by itself."""
+        return self.settings.value("midi/soundfont", "", type=str)
+
+    def default_soundfont(self) -> str | None:
+        return find_soundfont()
+
+    def set_soundfont(self, path: str) -> str:
+        """Play with the soundfont at path ("" : the one found by itself),
+        tried first; "" or why not (then the one before stays)."""
+        if path:
+            path = os.path.abspath(path)
+            err = check_soundfont(find_library(self.settings.value("midi/fluidsynth", "", type=str)), path)
+            if err:
+                return err
+        self.settings.setValue("midi/soundfont", path)
+        self._fluid_said = ""
+        if self.fluid.ready:                 # sounding: again with the new one
+            was = self.output_id
+            self.player._silence()
+            self.fluid.stop()
+            if was == BUILTIN and not self.start_fluid():
+                return self.fluid.error
+        return ""
+
+    def synth_status(self) -> str:
+        """What the built-in synth is, for the menu."""
+        if self.fluid.ready:
+            return f"FluidSynth {self.fluid.version} with {os.path.basename(self.fluid.soundfont)}"
+        if sys.platform == "win32" and self._want_out == BUILTIN and self.output_id not in (None, BUILTIN):
+            return "Windows' GS synth (FluidSynth isn't set up)"
+        sf = find_soundfont(self.soundfont_choice())
+        if self.fluid.error:
+            return f"Not sounding: {self.fluid.error}"
+        return "Starts when first needed" + (f", with {os.path.basename(sf)}" if sf else "")
 
     def _send(self, data: bytes) -> None:
         if self.output_id == BUILTIN and self.fluid.ready:

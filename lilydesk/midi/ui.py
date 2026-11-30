@@ -248,7 +248,7 @@ class MidiControls(QObject):
 
         self.commands = {"play": self._cmd_play, "stop": lambda _a: self.stop(),
                          "rewind": lambda _a: self.seek(Fraction(0)), "seek": self._cmd_seek,
-                         "tempo": self._cmd_tempo,
+                         "tempo": self._cmd_tempo, "soundfont": self._cmd_soundfont,
                          "thru": lambda a: self.act_thru.setChecked(a[0] == "on" if a and a[0] in ("on", "off")
                                                                     else not self.act_thru.isChecked()),
                          "midiinput": lambda a: self.act_entry.setChecked(
@@ -326,6 +326,9 @@ class MidiControls(QObject):
         self.out_menu.aboutToShow.connect(self._fill_outputs)
         m.addAction(self.act_entry)
         m.addAction(self.act_thru)
+        self.sf_menu = m.addMenu("Built-in synth")
+        self.sf_menu.aboutToShow.connect(self._fill_soundfonts)
+        self.sf_menu.setToolTipsVisible(True)
         if sys.platform == "win32":
             m.addSeparator()
             a = m.addAction("Get the built-in synth…")
@@ -353,6 +356,62 @@ class MidiControls(QObject):
             a.setCheckable(True)
             a.setChecked(True)
             a.setEnabled(False)
+
+    # -- the soundfont -----------------------------------------------------------
+    def _fill_soundfonts(self):
+        m, midi = self.sf_menu, self.midi
+        m.clear()
+        info = m.addAction(midi.synth_status())
+        info.setEnabled(False)
+        m.addSeparator()
+        chosen = midi.soundfont_choice()
+        found = midi.default_soundfont()
+        group = QActionGroup(m)
+        a = m.addAction("Default soundfont" + (f" ({os.path.basename(found)})" if found else " (none found)"))
+        a.setCheckable(True)
+        a.setChecked(not chosen)
+        a.setToolTip(found or "Install one: fluid-soundfont-gm")
+        a.triggered.connect(lambda: self.choose_soundfont(""))
+        group.addAction(a)
+        if chosen:
+            a = m.addAction(os.path.basename(chosen) + ("" if os.path.isfile(chosen) else " (missing)"))
+            a.setCheckable(True)
+            a.setChecked(True)
+            a.setToolTip(chosen)
+            group.addAction(a)
+        m.addSeparator()
+        m.addAction("Choose a soundfont…", lambda: self.choose_soundfont(None))
+
+    def choose_soundfont(self, path: str | None):
+        """path: a soundfont, "" for the default, None to ask for one."""
+        from PyQt6.QtWidgets import QFileDialog
+        if path is None:
+            start = os.path.dirname(self.midi.soundfont_choice() or self.midi.default_soundfont() or "") \
+                or os.path.expanduser("~")
+            path, _f = QFileDialog.getOpenFileName(self.win, "Soundfont for the built-in synth", start,
+                                                   "SoundFonts (*.sf2 *.sf3 *.SF2 *.SF3);;All files (*)")
+            if not path:
+                return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            err = self.midi.set_soundfont(path)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if err:
+            QMessageBox.warning(self.win, "Soundfont", f"Not changed: {err}")
+            return
+        self.win.status.setText("Built-in synth: " + self.midi.synth_status())
+        if self.midi.fluid.ready:
+            self.midi.play_keys([60, 64, 67], 500)
+
+    def _cmd_soundfont(self, args):
+        """:Lily soundfont <file> | default — the built-in synth's soundfont."""
+        if not args:
+            self.win.status.setText("Built-in synth: " + self.midi.synth_status()
+                                    + " (:Lily soundfont <file> | default)")
+            return
+        arg = " ".join(args)
+        self.choose_soundfont("" if arg == "default" else os.path.expanduser(arg))
 
     def _fill_inputs(self):
         self._fill(self.in_menu, self.midi.inputs(), self.midi.input_name(), self.midi.set_input, "None")
