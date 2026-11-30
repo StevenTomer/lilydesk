@@ -63,6 +63,8 @@ jobs:
         run: choco install vim --no-progress -y
       - name: Install
         run: pip install -e .[test]
+      - name: The Vim the tests use
+        run: python -c "from lilydesk.editor.vimterm import find_vim; print(find_vim())"
       - name: Built-in synth (FluidSynth and a soundfont, as MIDI > Get the built-in synth does)
         run: python -c "from lilydesk.midi import getfluid; print(getfluid.install())"
       - name: Versions

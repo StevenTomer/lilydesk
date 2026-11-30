@@ -11,9 +11,10 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--vimrc", help="vimrc to load instead of ~/.vimrc")
     ap.add_argument("--lilypond", help="LilyPond executable")
-    ap.add_argument("--editor", choices=["nvim", "vim", "qt"], default="nvim",
-                    help="nvim: embedded Neovim with your vimrc (default); vim: your own Vim 9 "
-                         "in a terminal; qt: a Frescobaldi-style editor")
+    ap.add_argument("--editor", choices=EDITORS,
+                    help="nvim: embedded Neovim with your vimrc; vim: your own Vim 9 in a terminal; "
+                         "qt: a standard (Frescobaldi-style) editor, no Vim. Default: as chosen in "
+                         "View ▸ Editor (Neovim at first)")
     ap.add_argument("--install-desktop", action="store_true",
                     help="add lilydesk to the desktop's application menu (Linux) and exit")
     ap.add_argument("--check", metavar="REPORT", help=argparse.SUPPRESS)   # the installer's self-test
@@ -23,7 +24,7 @@ def main():
     if opts.check:
         sys.exit(self_check(opts.check))
     if opts.install_desktop:
-        install_desktop(opts.editor)
+        install_desktop(opts.editor or "nvim")
         return
 
     # PyQt6 aborts the process on an exception escaping a slot unless an
@@ -41,7 +42,16 @@ def main():
     from .render import RenderService, lilypond_vim_dir
 
     render = RenderService(opts.lilypond)
-    if opts.editor == "vim":
+    from PyQt6.QtCore import QSettings
+    editor = opts.editor or QSettings().value("editor", "nvim", type=str)
+    if editor not in EDITORS:
+        editor = "nvim"
+    fallback = None
+    if editor in ("nvim", "vim") and not editor_available(editor):
+        fallback = (f"{'Neovim' if editor == 'nvim' else 'Vim 9'} isn't installed, so this is the "
+                    "standard editor (View ▸ Editor)")
+        editor = "qt"
+    if editor == "vim":
         from .editor.vimterm import VimTermBackend
         backend = VimTermBackend([os.path.abspath(f) for f in opts.files], vimrc=opts.vimrc,
                                  lilypond_vim_dir=lilypond_vim_dir(render.lilypond))
@@ -53,8 +63,36 @@ def main():
         backend = NvimBackend([os.path.abspath(f) for f in opts.files], vimrc=opts.vimrc,
                               lilypond_vim_dir=lilypond_vim_dir(render.lilypond))
     win = MainWindow(backend, render)
+    win.editor_kind = editor
+    win.mark_editor()
     win.show()
-    sys.exit(app.exec())
+    if fallback:
+        win.status.setText(fallback)
+    code = app.exec()
+    restart = getattr(win, "restart_args", None)
+    if restart is not None:
+        from PyQt6.QtCore import QProcess
+        from .frozen import FROZEN
+        prog, args = (sys.executable, restart) if FROZEN else (sys.executable, ["-m", "lilydesk", *restart])
+        QProcess.startDetached(prog, args)
+    sys.exit(code)
+
+
+EDITORS = ["nvim", "vim", "qt"]
+EDITOR_NAMES = {"nvim": "Neovim", "vim": "Vim 9 (in a terminal)", "qt": "Standard editor (no Vim)"}
+
+
+def editor_available(editor: str) -> bool:
+    import shutil
+    if editor == "nvim":
+        from .editor.nvimrpc import find_nvim
+        exe = find_nvim()
+    elif editor == "vim":
+        from .editor.vimterm import find_vim
+        exe = find_vim()
+    else:
+        return True
+    return os.path.isfile(exe) or shutil.which(exe) is not None
 
 
 def self_check(report: str) -> int:

@@ -15,6 +15,17 @@ The menus (Edit, Engrave, View) have no Alt+letter keys, so every key still
 goes to Vim (except Ctrl+Tab, which switches between the editor and the
 score); everything in them is also a `:Lily` command.
 
+## Choosing the editor
+
+View ▸ Editor chooses the text editor lilydesk starts with: **Neovim**
+(embedded, the default), **Vim 9** (your own, in a terminal) or the
+**Standard editor** (no Vim: a Frescobaldi-style editor with the usual
+shortcuts). The choice is kept, and lilydesk offers to restart into it at
+once with the same file (asking about unsaved changes first). `--editor
+nvim|vim|qt` on the command line overrides it for that run. An editor that
+isn't installed is greyed out, and if the chosen one goes missing lilydesk
+starts in the standard editor and says why.
+
 ## Real Vim 9
 
 `./lilydesk.sh --editor vim file.ly` runs your own `vim` in a terminal in
@@ -22,8 +33,10 @@ the window, with your vimrc exactly as it is (only LilyPond's syntax files
 are added to 'runtimepath', and 'ttymouse' is set to sgr for the terminal).
 lilydesk_vim.vim connects back over Vim's JSON channel; `:Lily` waits for
 the app's answer and makes its edits before returning, so macros replay
-exactly. Not yet: the system clipboard from this Vim (use Neovim, or a Vim
-built with +clipboard), and Windows (needs pywinpty).
+exactly. On Windows it runs the vim.exe of an installed Vim (vim.org's
+installer, Chocolatey or Scoop) through Windows' own console (ConPTY, via
+pywinpty). Not yet: the system clipboard from this Vim (use Neovim, or a
+Vim built with +clipboard).
 
 ## The Frescobaldi-style editor
 
@@ -331,6 +344,22 @@ your own gvim:
 
     Plug 'StevenTomer/lilydesk', {'rtp': 'lilydesk/vim/lilypond-format'}
 
+## Install on Windows
+
+Download `lilydesk-<version>-setup.exe` (the `lilydesk-windows-installer`
+artifact of a CI run) and run it: it installs for you alone, without
+administrator rights, into `%LOCALAPPDATA%\Programs\lilydesk`, with its own
+Neovim 0.11.6 and LilyPond 2.26.0, so nothing else is needed. The Start
+menu gets lilydesk (with the editor chosen in View ▸ Editor), lilydesk
+(Vim 9), for which install Vim from vim.org, and lilydesk (Qt editor);
+optionally a desktop shortcut and opening .ly files with it. A LilyPond on
+PATH, or `$LILYPOND`, is used instead of the bundled one. The built-in
+synth offers to download FluidSynth the first time it's needed (see MIDI).
+
+`packaging/windows/build.ps1` builds it (PyInstaller, then Inno Setup),
+with Neovim and LilyPond pinned by checksum; CI builds it on every push,
+installs it silently and runs `lilydesk --check` on the installed copy.
+
 ## Install on Linux
 
     sudo apt install neovim lilypond pipx      # Debian/Ubuntu; use your distro's packages elsewhere
@@ -338,8 +367,8 @@ your own gvim:
     lilydesk --install-desktop                 # optional: adds it to the application menu
     lilydesk score.ly
 
-`--editor vim` uses your own Vim 9 instead of Neovim (needs `vim`), and
-`--editor qt` a Frescobaldi-style editor. Update with `pipx upgrade lilydesk`.
+View ▸ Editor (or `--editor vim|qt`) switches to your own Vim 9 (needs
+`vim`) or the standard editor. Update with `pipx upgrade lilydesk`.
 
 To work on it from a clone:
 

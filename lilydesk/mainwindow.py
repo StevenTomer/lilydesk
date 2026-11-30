@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 
 from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QIcon, QGuiApplication, QKeySequence
@@ -349,6 +350,20 @@ class MainWindow(QMainWindow):
         self.scorebar.setVisible(QSettings().value("view/scorebar", True, bool))
         m.addAction(sba)
         m.addSeparator()
+        em = m.addMenu("Editor")
+        em.setToolTipsVisible(True)
+        from .__main__ import EDITOR_NAMES, EDITORS, editor_available
+        group = QActionGroup(em)
+        for kind in EDITORS:
+            a = em.addAction(EDITOR_NAMES[kind])
+            a.setCheckable(True)
+            a.setData(kind)
+            if not editor_available(kind):
+                a.setEnabled(False)
+                a.setToolTip("Not installed")
+            a.triggered.connect(lambda _c=False, k=kind: self.choose_editor(k))
+            group.addAction(a)
+        self.editor_actions = group
         m.addAction("Reset the window layout", self._reset_layout)
         for menu in mb.findChildren(type(m)):
             menu.setToolTipsVisible(True)
@@ -1006,12 +1021,38 @@ class MainWindow(QMainWindow):
         self._editor_gone = True
         self.close()
 
+    def choose_editor(self, kind: str):
+        """The text editor lilydesk starts with (kept), and a restart into it."""
+        from .__main__ import EDITOR_NAMES
+        QSettings().setValue("editor", kind)
+        if kind == getattr(self, "editor_kind", None):
+            return
+        name = EDITOR_NAMES[kind]
+        ask = QMessageBox.question(self, "Editor", f"lilydesk will start with {name} from now on.\n\n"
+                                   "Restart now? (You're asked about unsaved changes first.)")
+        if ask != QMessageBox.StandardButton.Yes:
+            self.status.setText(f"{name} from the next start")
+            return
+        path = self.backend.path()
+        self.restart_args = ["--editor", kind] + ([path] if path else [])
+        # Vim asks about unsaved files and closes the window itself once it
+        # has quit; if that is cancelled, a later quit isn't a restart.
+        self._restart_until = time.monotonic() + 120
+        self.close()
+
+    def mark_editor(self):
+        for a in self.editor_actions.actions():
+            a.setChecked(a.data() == getattr(self, "editor_kind", None))
+
     def closeEvent(self, ev):
         # The editor decides (Vim: :confirm qa, and the window closes when Vim
         # exits; the Qt editor: asks to save).
         if not getattr(self, "_editor_gone", False) and not self.backend.request_close():
             ev.ignore()
             return
+        if getattr(self, "restart_args", None) is not None and \
+                time.monotonic() > getattr(self, "_restart_until", 0):
+            self.restart_args = None
         self._save_layout()
         self.midi.close()
         self.render.cancel()
